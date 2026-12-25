@@ -71,8 +71,9 @@ async function buscarCenas({ zona, faixa, quadrante }, desde, ate) {
       const c = {
         id: f.id, data, nuvemCena: p['eo:cloud_cover'],
         red: f.assets.red.href, nir: f.assets.nir.href, scl: f.assets.scl.href,
-        // desde 2022 os valores vêm somados de 1000; o catálogo diz se já foram corrigidos
-        desconto: !p['earthsearch:boa_offset_applied'] && parseFloat(p['s2:processing_baseline'] || '0') >= 4 ? 1000 : 0,
+        // desde 2022 o original vem somado de 1000. O catálogo diz se já corrigiu, mas erra em algumas datas
+        // (fev–mar/2025): aqui só levanta a suspeita, e quem decide é o valor da imagem, em lerCena
+        suspeita: !p['earthsearch:boa_offset_applied'] && parseFloat(p['s2:processing_baseline'] || '0') >= 4,
       };
       if (!porDia[data] || c.id > porDia[data].id) porDia[data] = c; // reprocessamento mais novo do mesmo dia
     });
@@ -119,11 +120,14 @@ async function lerCena(cena, g, coords) {
   const usavel = scl.idx.map(k => !ruim[k] && scl.dados[k] !== 6);
   if (usavel.filter(Boolean).length < n * 0.03) return out; // tudo nublado: nem baixa o resto
   const [red, nir] = await Promise.all([lerJanela(cena.red, coords), lerJanela(cena.nir, coords)]);
+  // sem correção, nenhum ponto do vermelho fica abaixo de ~1000; se os mais escuros ficam, já veio corrigida
+  const escuros = red.idx.filter((k, i) => usavel[i] && red.dados[k]).map(k => red.dados[k]).sort((a, b) => a - b);
+  const desconto = cena.suspeita && escuros[Math.floor(escuros.length / 100)] >= 1000 ? 1000 : 0;
   for (let i = 0; i < n; i++) {
     if (!usavel[i]) continue;
     const r0 = red.dados[red.idx[i]], n0 = nir.dados[nir.idx[i]];
     if (!r0 || !n0) continue;
-    const r = Math.max(1, r0 - cena.desconto), v = Math.max(1, n0 - cena.desconto);
+    const r = Math.max(1, r0 - desconto), v = Math.max(1, n0 - desconto);
     out[i] = codificar((v - r) / (v + r));
   }
   return out;

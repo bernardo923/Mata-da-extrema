@@ -165,14 +165,14 @@ const Manejo = {
 
     const lotes = {};
     const dados = ativos.map(b => {
-      const L = (lotes[b.loteId] = lotes[b.loteId] || { media: Manejo.entradaMedia(b.loteId), ganho: 0, esp: 0 });
+      const L = (lotes[b.loteId] = lotes[b.loteId] || { media: Manejo.entradaMedia(b.loteId), ganho: 0, esp: 0, dias: 0, n: 0 });
       const pts = Manejo.pontos(b, porAnimal), ult = pts[pts.length - 1];
       // pesagem anterior mais próxima com pelo menos 60 dias de distância
       const ant = ult && [...pts].reverse().find(p => U.daysBetween(p.data, ult.data) >= 60);
       const x = { b, ult, ant, dias: ant ? U.daysBetween(ant.data, ult.data) : 0 };
       if (ant) {
         x.ganho = ult.kg - ant.kg; x.esp = esperadoEntre(ant.data, ult.data);
-        L.ganho += x.ganho; L.esp += x.esp;
+        L.ganho += x.ganho; L.esp += x.esp; L.dias += x.dias; L.n++;
       }
       return x;
     });
@@ -188,19 +188,21 @@ const Manejo = {
       return Manejo.mais(de, a);
     };
 
+    // intervalo curto engana (barriga cheia, recuperação da viagem): 60 dias pesam 25%, um ano pesa 67%
+    const confianca = d => d / (d + 180);
     const animais = dados.filter(x => x.ult).map(({ b, ult, ant, dias, ganho, esp }) => {
-      const L = lotes[b.loteId], ritmoLote = L.esp > 0 ? limitar(L.ganho / L.esp) : 1;
+      const L = lotes[b.loteId], ritmoLote = L.esp > 0 ? 1 + confianca(L.dias / L.n) * (limitar(L.ganho / L.esp) - 1) : 1;
       const individual = ant && esp > 0 && !(ant.entrada && L.media);
-      const peso = individual ? dias / (dias + 120) : 0;
-      const ritmo = limitar(peso * (individual ? ganho / esp : 0) + (1 - peso) * ritmoLote);
+      const peso = individual ? confianca(dias) : 0;
+      const ritmo = limitar(peso * (individual ? limitar(ganho / esp) : 0) + (1 - peso) * ritmoLote);
       const kgHoje = ult.data >= hoje ? ult.kg : ult.kg + esperadoEntre(ult.data, hoje) * ritmo;
       const falta = metaKg - ult.kg;
       const quando = r => { const d = chegada(ult.data, falta / r); return d && d < hoje ? hoje : d; };
       return {
         b, loteId: b.loteId, ultimo: ult, ritmo, kgHoje, arrobaHoje: kgHoje * rend / ARROBA_KG,
         data: quando(ritmo), cedo: quando(ritmo * 1.15), tarde: quando(ritmo * 0.85),
-        base: ult.entrada ? 'sem pesagem' : individual ? 'próprio' : ant ? 'lote' : 'referência',
-        alerta: individual && ganho / esp < 0.6,
+        base: ult.entrada ? 'sem pesagem' : individual ? (dias < 120 ? 'próprio, período curto' : 'próprio') : ant ? 'lote' : 'referência',
+        alerta: individual && dias >= 120 && ganho / esp < 0.6,
       };
     });
     return { cfg, metaKg, animais, hoje };

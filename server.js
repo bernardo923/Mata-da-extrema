@@ -451,7 +451,7 @@ function montarMapa(base) {
   const grade = satelite.criarGrade(contornos);
   return {
     base, grade,
-    versao: [grade.w, grade.h, grade.norte.toFixed(5), grade.oeste.toFixed(5)].join(':'),
+    versao: [grade.w, grade.h, grade.norte.toFixed(5), grade.oeste.toFixed(5), 'v2'].join(':'), // mudou a leitura das imagens? suba o número para baixar de novo
     pxFazenda: satelite.pixelsDoPoligono(grade, base.contorno),
   };
 }
@@ -477,6 +477,7 @@ async function atualizarSatelite() {
   try {
     await carregarImagens();
     if (!mapa) return;
+    if (pool) await pool.query('DELETE FROM satelite_imagens WHERE versao <> $1', [mapa.versao]);
     const { grade, pxFazenda, versao, base } = mapa;
     await buscarFocos();
     const hoje = new Date();
@@ -600,6 +601,17 @@ function mapaDaMata() {
   return m;
 }
 
+// Nuvem fina que o Sentinel não marcou: a fazenda inteira cai num dia e volta na imagem seguinte.
+// Capim comido ou queimado não volta em dias, então essas datas saem das contas.
+function nuvemFina(imgs, px) {
+  const v = imgs.map(i => ({ data: i.data, ...satelite.media(i.dados, px) })).filter(x => x.valido >= 0.6), fora = new Set();
+  const dias = (a, b) => (Date.parse(b.data) - Date.parse(a.data)) / 86400000;
+  for (let i = 1; i < v.length - 1; i++) {
+    if (dias(v[i - 1], v[i]) <= 25 && dias(v[i], v[i + 1]) <= 25 && Math.min(v[i - 1].media, v[i + 1].media) - v[i].media > 0.08) fora.add(v[i].data);
+  }
+  return fora;
+}
+
 // Vigor médio da fazenda e de cada pasto, em cada passagem, só onde é capim
 app.get('/api/satelite/serie', auth, async (req, res) => {
   try {
@@ -608,12 +620,13 @@ app.get('/api/satelite/serie', auth, async (req, res) => {
     const { grade, pxFazenda } = mapa;
     const st = await lerEstado();
     const imgs = [...imagens.values()].filter(i => i.dados).sort((a, b) => a.data.localeCompare(b.data));
+    const m = mapaDaMata(), capim = px => (m ? px.filter(k => !m[k]) : px);
+    const veu = nuvemFina(imgs, capim(pxFazenda));
     // menos de 60% da área visível: o número não representa o pasto
     const serie = px => imgs.map(i => {
       const m = satelite.media(i.dados, px);
-      return px.length && m.valido >= 0.6 ? Math.round(m.media * 1000) / 1000 : null;
+      return px.length && m.valido >= 0.6 && !veu.has(i.data) ? Math.round(m.media * 1000) / 1000 : null;
     });
-    const m = mapaDaMata(), capim = px => (m ? px.filter(k => !m[k]) : px);
     const pastos = {}, mataHa = {};
     (st.pastos || []).forEach(p => {
       if (Array.isArray(p.poligono) && p.poligono.length >= 3) {

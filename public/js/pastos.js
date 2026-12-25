@@ -377,7 +377,7 @@ Views.abate = function () {
   animais.forEach(a => { const k = a.data ? a.data.slice(0, 7) : 'nunca'; (porMes[k] = porMes[k] || []).push(a); });
   const ks = Object.keys(porMes).filter(k => k !== 'nunca').sort();
   const lotes = [...new Set(animais.map(a => a.loteId))], cores = ['#15803d', '#ca8a04', '#0369a1', '#9333ea', '#be123c', '#57534e'];
-  const fraca = animais.filter(a => a.base !== 'próprio').length, velha = Math.max(...animais.map(a => U.daysBetween(a.ultimo.data, prev.hoje)));
+  const fraca = animais.filter(a => !a.base.startsWith('próprio')).length, velha = Math.max(...animais.map(a => U.daysBetween(a.ultimo.data, prev.hoje)));
   setTimeout(() => {
     const c1 = document.getElementById('g-abate'), c2 = document.getElementById('g-mes');
     if (!c1 || !window.Chart) return;
@@ -414,7 +414,7 @@ Views.abate = function () {
         <td class="text-right">${U.num(a.ultimo.kg, 0)} kg<div class="text-xs text-stone-500">${U.formatDate(a.ultimo.data)}</div></td><td class="text-right">${U.num(a.kgHoje, 0)} kg<div class="text-xs text-stone-500">${U.num(a.arrobaHoje, 1)} @</div></td>
         <td class="text-right">${U.num(a.ritmo * 100, 0)}%${a.alerta ? ' <span class="badge badge-red">ganhando pouco</span>' : ''}</td>
         <td class="font-semibold">${a.kgHoje >= metaKg ? '<span class="badge badge-green">no peso</span>' : a.data ? mesNome(a.data) : 'mais de 4 anos'}</td><td class="text-stone-500">${a.kgHoje >= metaKg || !a.cedo ? '' : mesNome(a.cedo) + ' e ' + (a.tarde ? mesNome(a.tarde) : 'mais de 4 anos')}</td><td class="text-stone-500">${a.base}</td></tr>`).join('')}
-    </tbody></table></div><p class="text-xs text-stone-500 p-4">Ritmo: ganho medido contra o esperado para a época (100% = no esperado). "Entre": 15% mais rápido e 15% mais lento.</p></div>`;
+    </tbody></table></div><p class="text-xs text-stone-500 p-4">Ritmo: ganho medido contra o esperado para a época (100% = no esperado). Quanto mais curto o intervalo entre pesagens, mais ele é puxado para 100%. "Entre": 15% mais rápido e 15% mais lento.</p></div>`;
 };
 Views.abateSalvar = function (e) {
   e.preventDefault();

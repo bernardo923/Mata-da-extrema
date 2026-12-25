@@ -15,6 +15,8 @@ const DB = {
     racaoConsumos: [],
     contasPagar: [],
     financiamentos: [],
+    pastos: [],
+    movimentacoes: [],
     config: {
       kgPorSaco: 40,
       nomeFazenda: 'Mata da Extrema',
@@ -98,7 +100,7 @@ const DB = {
         config: { ...this.state.config, ...(j.data.config || {}) },
       };
     }
-    ['racaoEntradas', 'racaoConsumos', 'contasPagar', 'financiamentos'].forEach(k => {
+    ['racaoEntradas', 'racaoConsumos', 'contasPagar', 'financiamentos', 'pastos', 'movimentacoes'].forEach(k => {
       if (!Array.isArray(this.state[k])) this.state[k] = [];
     });
     this._lastSyncStatus = 'ok';
@@ -148,6 +150,10 @@ const DB = {
     const st = this.state;
     const existe = (arr, id) => arr.some(x => x.id === id);
     let n = 0;
+    // tipo que esta versão da tela não conhece fica no servidor, para não se perder
+    const conhecidos = ['pesagem', 'consumo', 'entradaRacao', 'conta', 'mudancaPasto'];
+    lancs = lancs.filter(l => conhecidos.includes(l.tipo));
+    if (!lancs.length) return 0;
     lancs.sort((a, b) => String(a.criado_em).localeCompare(String(b.criado_em))).forEach(l => {
       const p = l.payload || {};
       const base = { id: l.id, origem: 'campo', lancadoEm: l.criado_em };
@@ -159,6 +165,9 @@ const DB = {
         n++;
       } else if (l.tipo === 'entradaRacao' && !existe(st.racaoEntradas, l.id)) {
         st.racaoEntradas.push({ ...base, data: p.data, tipo: p.tipoRacao, kg: p.kg, fornecedor: p.fornecedor || '', observacoes: p.observacoes || '' });
+        n++;
+      } else if (l.tipo === 'mudancaPasto' && !existe(st.movimentacoes, l.id)) {
+        st.movimentacoes.push({ ...base, loteId: p.loteId, pastoId: p.pastoId, data: p.data, observacoes: p.observacoes || '' });
         n++;
       } else if (l.tipo === 'conta' && !existe(st.contasPagar, l.id)) {
         st.contasPagar.push({
@@ -260,7 +269,7 @@ const DB = {
   reset() {
     this.state = {
       bovinos: [], lotes: [], pesagens: [], despesas: [], investimentos: [], vendas: [],
-      racaoEntradas: [], racaoConsumos: [], contasPagar: [], financiamentos: [],
+      racaoEntradas: [], racaoConsumos: [], contasPagar: [], financiamentos: [], pastos: [], movimentacoes: [],
       config: { nomeFazenda: 'Mata da Extrema', rendimentoCarcaca: 0.52, areaTotalHa: 0, areaPastoHa: 0, pesoUA: 450, kgPorSaco: 40 },
     };
     this.save();

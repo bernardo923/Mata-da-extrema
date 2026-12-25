@@ -239,6 +239,10 @@ const C = {
       }
       case 'entradaRacao':
         return { icone: '🚚', titulo: `Chegou: ${p.tipoRacao}`, valor: C.kg(p.kg), sub: `${p.fornecedor ? p.fornecedor + ' · ' : ''}${C.data(p.data)}` };
+      case 'mudancaPasto': {
+        const l = C.lote(p.loteId), pa = (C.ref?.pastos || []).find(x => x.id === p.pastoId);
+        return { icone: '🌿', titulo: `${l ? l.nome : 'Lote'} mudou de pasto`, valor: pa ? pa.nome : '', sub: C.data(p.data) };
+      }
       case 'conta':
         return { icone: '🧾', titulo: p.fornecedor, valor: C.dinheiro(p.valor), sub: `vence ${C.data(p.vencimento)}${p.descricao ? ' · ' + p.descricao : ''}` };
       default:
@@ -256,7 +260,7 @@ const C = {
   render() {
     if (!C.token()) return C.mostrarLogin();
     const { tela, param } = C.rota();
-    const titulos = { '': 'Lançamentos', pesar: 'Pesar animais', consumo: 'Ração usada', entrada: 'Ração recebida', conta: 'Conta a pagar' };
+    const titulos = { '': 'Lançamentos', pesar: 'Pesar animais', consumo: 'Ração usada', entrada: 'Ração recebida', pasto: 'Mudar de pasto', conta: 'Conta a pagar' };
     document.getElementById('topo-tela').textContent = titulos[tela] || 'Lançamentos';
     document.getElementById('topo-fazenda').textContent = C.ref?.fazenda || 'Fazenda';
     document.getElementById('btn-voltar').hidden = tela === '';
@@ -266,6 +270,7 @@ const C = {
     if (tela === 'pesar') return C.telaPesar(main);
     if (tela === 'consumo') return C.telaRacao(main, 'consumo');
     if (tela === 'entrada') return C.telaRacao(main, 'entradaRacao');
+    if (tela === 'pasto') return C.telaPasto(main);
     if (tela === 'conta') return C.telaConta(main);
     return C.telaInicio(main);
   },
@@ -304,6 +309,10 @@ const C = {
           <span class="tile-icone">🧾</span>
           <span><div class="tile-nome">Conta a pagar</div><div class="tile-info">Boleto / nota</div></span>
         </button>
+        ${(C.ref?.pastos || []).length ? `<button class="tile" onclick="C.ir('#pasto')">
+          <span class="tile-icone">🌿</span>
+          <span><div class="tile-nome">Mudar de pasto</div><div class="tile-info">Troca de lote</div></span>
+        </button>` : ''}
       </div>
 
       ${est.length ? `
@@ -597,6 +606,55 @@ const C = {
       const guardou = C.enfileirar(tipo, payload);
       C.vibrar();
       if (guardou) C.aviso(`${consumo ? 'Consumo' : 'Entrada'} de ${C.kg(kg)} salvo`, 'ok');
+      C.ir('#');
+    });
+  },
+
+  // ----- Mudança de pasto -----
+  pastoAtual(loteId) {
+    let id = C.lote(loteId)?.pastoId || null;
+    C.fila.forEach(f => { if (f.tipo === 'mudancaPasto' && f.payload.loteId === loteId) id = f.payload.pastoId; });
+    return (C.ref?.pastos || []).find(p => p.id === id);
+  },
+
+  telaPasto(main) {
+    const lotes = C.ref?.lotes || [], pastos = C.ref?.pastos || [];
+    main.innerHTML = `
+      <form id="f">
+        <div class="campo">
+          <label class="rotulo">Qual lote mudou</label>
+          <div class="chips" id="lotes">${lotes.map(l => `<button type="button" class="chip" data-id="${C.esc(l.id)}">${C.esc(l.nome)} (${l.cabecas})</button>`).join('')}</div>
+          <div id="onde" class="ajuda"></div>
+        </div>
+        <div class="campo">
+          <label class="rotulo">Entrou em qual pasto</label>
+          <div class="chips" id="pastos">${pastos.map(p => `<button type="button" class="chip" data-id="${C.esc(p.id)}">${C.esc(p.nome)}</button>`).join('')}</div>
+        </div>
+        <div class="campo">
+          <label class="rotulo" for="data">Dia da mudança</label>
+          <input id="data" class="entrada" type="date" value="${C.hoje()}" max="${C.hoje()}" required />
+        </div>
+        <div class="campo">
+          <label class="rotulo" for="obs">Observação (opcional)</label>
+          <textarea id="obs" class="entrada" placeholder="Ex.: cerca quebrada, pouca água"></textarea>
+        </div>
+        <button class="botao" type="submit">Salvar</button>
+      </form>`;
+    const q = s => main.querySelector(s), sel = {};
+    ['lotes', 'pastos'].forEach(k => q('#' + k).addEventListener('click', ev => {
+      const b = ev.target.closest('[data-id]');
+      if (!b) return;
+      sel[k] = b.dataset.id;
+      q('#' + k).querySelectorAll('.chip').forEach(x => x.classList.toggle('ativo', x === b));
+      if (k === 'lotes') { const p = C.pastoAtual(sel.lotes); q('#onde').textContent = p ? `Está em: ${p.nome}` : 'Ainda sem pasto informado'; }
+    }));
+    q('#f').addEventListener('submit', ev => {
+      ev.preventDefault();
+      if (!sel.lotes) { C.aviso('Escolha o lote', 'erro'); return; }
+      if (!sel.pastos) { C.aviso('Escolha o pasto', 'erro'); return; }
+      const guardou = C.enfileirar('mudancaPasto', { loteId: sel.lotes, pastoId: sel.pastos, data: q('#data').value || C.hoje(), observacoes: q('#obs').value.trim() });
+      C.vibrar();
+      if (guardou) C.aviso('Mudança de pasto salva', 'ok');
       C.ir('#');
     });
   },

@@ -3,6 +3,7 @@ const express = require('express');
 const path = require('path');
 const { Pool } = require('pg');
 const crypto = require('crypto');
+const satelite = require('./satelite');
 
 const PORT = process.env.PORT || 3000;
 const APP_PASSWORD = process.env.APP_PASSWORD || 'fazenda2026';
@@ -59,6 +60,27 @@ async function initDb() {
       dia DATE PRIMARY KEY,
       data JSONB NOT NULL,
       criado_em TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
+  // Satélite: recorte de cada passagem sobre a fazenda (ver satelite.js)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS satelite_imagens (
+      data TEXT NOT NULL,
+      versao TEXT NOT NULL,
+      cena TEXT NOT NULL,
+      valido REAL NOT NULL,
+      grade BYTEA,
+      criado_em TIMESTAMPTZ DEFAULT NOW(),
+      PRIMARY KEY (data, versao)
+    );
+  `);
+  // Mapa da fazenda (divisa, água, reserva): fica só aqui, nunca no repositório
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS mapa_fazenda (
+      id INT PRIMARY KEY DEFAULT 1,
+      dados JSONB NOT NULL,
+      atualizado_em TIMESTAMPTZ DEFAULT NOW(),
+      CHECK (id = 1)
     );
   `);
   console.log('[db] schema ready');
@@ -224,6 +246,12 @@ function validarLancamento(l) {
       if (!isISODate(p.vencimento)) return { error: 'vencimento inválido' };
       return { payload: { fornecedor: str(p.fornecedor, 120), descricao: str(p.descricao), valor, vencimento: p.vencimento } };
     }
+    case 'mudancaPasto': {
+      if (!str(p.loteId, 80)) return { error: 'lote obrigatório' };
+      if (!str(p.pastoId, 80)) return { error: 'pasto obrigatório' };
+      if (!isISODate(p.data)) return { error: 'data inválida' };
+      return { payload: { loteId: str(p.loteId, 80), pastoId: str(p.pastoId, 80), data: p.data, observacoes: str(p.observacoes) } };
+    }
     default:
       return { error: 'tipo desconhecido' };
   }
@@ -261,11 +289,13 @@ app.get('/api/campo/ref', authCampo, async (req, res) => {
     const pesagens = [...(st.pesagens || [])];
     const entradas = [...(st.racaoEntradas || [])];
     const consumos = [...(st.racaoConsumos || [])];
+    const movs = [...(st.movimentacoes || [])];
     pend.forEach(r => {
       const p = r.payload;
       if (r.tipo === 'pesagem') pesagens.push({ bovinoId: p.bovinoId, data: p.data, pesoKg: p.pesoKg });
       if (r.tipo === 'entradaRacao') entradas.push({ tipo: p.tipoRacao, kg: p.kg, data: p.data });
       if (r.tipo === 'consumo') consumos.push({ tipo: p.tipoRacao, kg: p.kg, data: p.data, loteId: p.loteId });
+      if (r.tipo === 'mudancaPasto') movs.push({ loteId: p.loteId, pastoId: p.pastoId, data: p.data });
     });
 
     const ultimaPesagem = {};
@@ -287,7 +317,9 @@ app.get('/api/campo/ref', authCampo, async (req, res) => {
     });
     const lotes = (st.lotes || []).map(l => ({
       id: l.id, nome: l.nome, cabecas: ativos.filter(b => b.loteId === l.id).length,
+      pastoId: movs.filter(m => m.loteId === l.id).reduce((u, m) => (!u || m.data >= u.data ? m : u), null)?.pastoId || null,
     }));
+    const pastos = (st.pastos || []).map(p => ({ id: p.id, nome: p.nome, ha: p.ha }));
 
     // Estoque por tipo de ração (kg) e consumo médio dos últimos 7 dias
     const hoje = new Date();
@@ -310,7 +342,7 @@ app.get('/api/campo/ref', authCampo, async (req, res) => {
     res.json({
       fazenda: (st.config && st.config.nomeFazenda) || 'Fazenda',
       role: req.role,
-      bovinos, lotes,
+      bovinos, lotes, pastos,
       estoque: Object.values(estoque),
       kgPorSaco: (st.config && st.config.kgPorSaco) || 40,
       recentes,
@@ -404,6 +436,215 @@ app.get('/api/campo/anexo/:id', auth, async (req, res) => {
 });
 
 // =============================================================
+// Pastos e satélite
+// =============================================================
+const ANOS_HISTORICO = 3;
+let mapa = null; // { base, grade, versao, pxFazenda }
+let imagens = new Map(); // data -> { data, cena, valido, dados: Uint8Array | null }
+let imagensLidas = false;
+let focos = []; // focos de fogo dos últimos dias perto da fazenda
+const satStatus = { rodando: false, total: 0, feitas: 0, falhas: 0, erro: null, terminouEm: null };
+
+const ehPontos = l => Array.isArray(l) && l.length <= 5000 && l.every(p => Array.isArray(p) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180);
+function montarMapa(base) {
+  const contornos = [base.contorno, base.perimetroAntigo].filter(c => Array.isArray(c) && c.length >= 3);
+  const grade = satelite.criarGrade(contornos);
+  return {
+    base, grade,
+    versao: [grade.w, grade.h, grade.norte.toFixed(5), grade.oeste.toFixed(5)].join(':'),
+    pxFazenda: satelite.pixelsDoPoligono(grade, base.contorno),
+  };
+}
+
+async function carregarMapa() {
+  if (mapa || !pool) return mapa;
+  const r = await pool.query('SELECT dados FROM mapa_fazenda WHERE id = 1');
+  if (r.rows[0]) mapa = montarMapa(r.rows[0].dados);
+  return mapa;
+}
+
+async function carregarImagens() {
+  if (imagensLidas || !pool || !(await carregarMapa())) return;
+  const r = await pool.query('SELECT data, cena, valido, grade FROM satelite_imagens WHERE versao = $1', [mapa.versao]);
+  r.rows.forEach(x => imagens.set(x.data, { data: x.data, cena: x.cena, valido: x.valido, dados: x.grade ? satelite.descompactar(x.grade) : null }));
+  imagensLidas = true;
+}
+
+// Baixa só o que falta. Se cair no meio, a próxima rodada continua de onde parou.
+async function atualizarSatelite() {
+  if (satStatus.rodando) return;
+  Object.assign(satStatus, { rodando: true, total: 0, feitas: 0, falhas: 0, erro: null });
+  try {
+    await carregarImagens();
+    if (!mapa) return;
+    const { grade, pxFazenda, versao, base } = mapa;
+    await buscarFocos();
+    const hoje = new Date();
+    const desde = new Date(hoje.getTime() - ANOS_HISTORICO * 365.25 * 86400000).toISOString().slice(0, 10);
+    const cenas = (await satelite.buscarCenas(base.quadrante, desde, hoje.toISOString().slice(0, 10)))
+      .filter(c => !imagens.has(c.data) && c.nuvemCena <= 90)
+      .reverse(); // as mais novas primeiro
+    satStatus.total = cenas.length;
+    const coords = cenas.length ? satelite.coordsDaGrade(grade, base.quadrante.zona) : null;
+    const operario = async () => {
+      for (let c = cenas.shift(); c; c = cenas.shift()) {
+        try {
+          const dados = await satelite.lerCena(c, grade, coords);
+          const valido = satelite.media(dados, pxFazenda).valido;
+          const guardar = valido >= 0.05; // nublada demais: anota a data para não baixar de novo
+          if (pool) {
+            await pool.query(
+              `INSERT INTO satelite_imagens (data, versao, cena, valido, grade) VALUES ($1, $2, $3, $4, $5)
+               ON CONFLICT (data, versao) DO NOTHING`,
+              [c.data, versao, c.id, valido, guardar ? satelite.compactar(dados) : null]);
+          }
+          imagens.set(c.data, { data: c.data, cena: c.id, valido, dados: guardar ? dados : null });
+        } catch (e) {
+          satStatus.falhas++;
+          console.error('[satelite]', c.id, e.message);
+        }
+        satStatus.feitas++;
+      }
+    };
+    await Promise.all([1, 2, 3, 4].map(operario));
+  } catch (e) {
+    satStatus.erro = 'Não consegui falar com o serviço de satélite. Tento de novo sozinho mais tarde.';
+    console.error('[satelite]', e);
+  } finally {
+    satStatus.rodando = false;
+    satStatus.terminouEm = new Date().toISOString();
+  }
+}
+
+// Focos de fogo do INPE nos últimos 3 dias, até 15 km da fazenda. O arquivo é do Brasil inteiro; o filtro é feito aqui.
+const RAIO_FOGO_KM = 15;
+async function buscarFocos() {
+  const c = mapa.base.contorno, lat = c.reduce((s, p) => s + p[0], 0) / c.length, lng = c.reduce((s, p) => s + p[1], 0) / c.length;
+  const achados = [];
+  for (let d = 0; d < 3; d++) {
+    const dia = new Date(Date.now() - d * 86400000).toISOString().slice(0, 10).replace(/-/g, '');
+    try {
+      const r = await fetch(`https://dataserver-coids.inpe.br/queimadas/queimadas/focos/csv/diario/Brasil/focos_diario_br_${dia}.csv`, { signal: AbortSignal.timeout(60000) });
+      if (!r.ok) continue;
+      const [cab, ...linhas] = (await r.text()).split('\n');
+      const col = cab.trim().split(','), iLat = col.indexOf('lat'), iLng = col.indexOf('lon'), iData = col.indexOf('data_hora_gmt');
+      if (iLat < 0 || iLng < 0 || iData < 0) throw new Error('formato do arquivo mudou');
+      linhas.forEach(l => {
+        const v = l.split(','), la = parseFloat(v[iLat]), ln = parseFloat(v[iLng]);
+        const km = Math.hypot((la - lat) * 110.7, (ln - lng) * 111.32 * Math.cos(lat * Math.PI / 180));
+        if (km <= RAIO_FOGO_KM) achados.push({ lat: la, lng: ln, km: Math.round(km * 10) / 10, quando: v[iData].replace(' ', 'T') + 'Z' });
+      });
+    } catch (e) { console.error('[fogo]', e.message); }
+  }
+  focos = achados.sort((a, b) => b.quando.localeCompare(a.quando));
+}
+
+app.get('/api/mapa-base', auth, async (req, res) => {
+  try {
+    if (!(await carregarMapa())) return res.json({ vazio: true });
+    res.json({ ...mapa.base, grade: mapa.grade });
+  } catch (e) {
+    console.error('[GET /api/mapa-base]', e);
+    res.status(500).json({ error: 'db error' });
+  }
+});
+
+app.put('/api/mapa-base', auth, async (req, res) => {
+  const b = req.body || {}, linhas = l => (Array.isArray(l) ? l.filter(ehPontos).slice(0, 200) : []);
+  const q = b.quadrante || {};
+  if (!ehPontos(b.contorno) || b.contorno.length < 3 || !Number.isInteger(q.zona) || !/^[A-Z]$/.test(q.faixa) || !/^[A-Z]{2}$/.test(q.quadrante)) {
+    return res.status(400).json({ error: 'mapa inválido' });
+  }
+  if (satStatus.rodando) return res.status(409).json({ error: 'satélite em atualização' });
+  const base = {
+    contorno: b.contorno, perimetroAntigo: ehPontos(b.perimetroAntigo) ? b.perimetroAntigo : [],
+    agua: linhas(b.agua), app: linhas(b.app), reserva: linhas(b.reserva), estradas: linhas(b.estradas), construcoes: linhas(b.construcoes),
+    quadrante: { zona: q.zona, faixa: q.faixa, quadrante: q.quadrante },
+  };
+  try {
+    const novo = montarMapa(base);
+    if (novo.grade.w * novo.grade.h > 1e6) return res.status(400).json({ error: 'área grande demais' });
+    if (pool) await pool.query(`INSERT INTO mapa_fazenda (id, dados) VALUES (1, $1::jsonb) ON CONFLICT (id) DO UPDATE SET dados = $1::jsonb, atualizado_em = NOW()`, [JSON.stringify(base)]);
+    mapa = novo; mata = { chave: null, mapa: null }; imagens = new Map(); imagensLidas = false;
+    if (process.env.SATELITE_AUTO !== '0') atualizarSatelite();
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('[PUT /api/mapa-base]', e);
+    res.status(500).json({ error: 'db error' });
+  }
+});
+
+app.get('/api/satelite/status', auth, (req, res) => res.json({ ...satStatus, focos, imagens: [...imagens.values()].filter(i => i.dados).length }));
+
+app.post('/api/satelite/atualizar', auth, (req, res) => {
+  atualizarSatelite();
+  res.json({ ok: true });
+});
+
+// Mata: o que continua verde no fim da seca (ago–set), quando o capim já secou.
+// Corte de 0,45 medido nas imagens de agosto/2026 desta fazenda: capim em torno de 0,27, mata acima de 0,5.
+const CORTE_MATA = 0.45;
+let mata = { chave: null, mapa: null };
+function mapaDaMata() {
+  const secas = [...imagens.values()].filter(i => i.dados && i.valido >= 0.6 && /-(08|09)-/.test(i.data))
+    .sort((a, b) => b.data.localeCompare(a.data)).slice(0, 12);
+  if (secas.length < 3) return null;
+  const chave = secas.map(i => i.data).join();
+  if (mata.chave === chave) return mata.mapa;
+  const n = mapa.grade.w * mapa.grade.h, m = new Uint8Array(n);
+  for (let k = 0; k < n; k++) {
+    const v = secas.map(i => i.dados[k]).filter(Boolean).sort((a, b) => a - b);
+    if (v.length && satelite.decodificar(v[v.length >> 1]) >= CORTE_MATA) m[k] = 1;
+  }
+  mata = { chave, mapa: m };
+  return m;
+}
+
+// Vigor médio da fazenda e de cada pasto, em cada passagem, só onde é capim
+app.get('/api/satelite/serie', auth, async (req, res) => {
+  try {
+    await carregarImagens();
+    if (!mapa) return res.json({ imagens: [], fazenda: [], pastos: {} });
+    const { grade, pxFazenda } = mapa;
+    const st = await lerEstado();
+    const imgs = [...imagens.values()].filter(i => i.dados).sort((a, b) => a.data.localeCompare(b.data));
+    // menos de 60% da área visível: o número não representa o pasto
+    const serie = px => imgs.map(i => {
+      const m = satelite.media(i.dados, px);
+      return px.length && m.valido >= 0.6 ? Math.round(m.media * 1000) / 1000 : null;
+    });
+    const m = mapaDaMata(), capim = px => (m ? px.filter(k => !m[k]) : px);
+    const pastos = {}, mataHa = {};
+    (st.pastos || []).forEach(p => {
+      if (Array.isArray(p.poligono) && p.poligono.length >= 3) {
+        const px = satelite.pixelsDoPoligono(grade, p.poligono), c = capim(px);
+        pastos[p.id] = serie(c);
+        if (m) mataHa[p.id] = Math.round((px.length - c.length) * grade.pixelHa * 10) / 10;
+      }
+    });
+    res.json({ imagens: imgs.map(i => ({ data: i.data, valido: Math.round(i.valido * 100) / 100 })), fazenda: serie(capim(pxFazenda)), pastos, mataHa });
+  } catch (e) {
+    console.error('[GET /api/satelite/serie]', e);
+    res.status(500).json({ error: 'db error' });
+  }
+});
+
+app.get('/api/satelite/imagem/:data', auth, async (req, res) => {
+  try {
+    await carregarImagens();
+    const i = imagens.get(req.params.data);
+    if (!i || !i.dados) return res.status(404).json({ error: 'sem imagem' });
+    res.json({ data: i.data, w: mapa.grade.w, h: mapa.grade.h, dados: Buffer.from(i.dados).toString('base64') });
+  } catch (e) {
+    console.error('[GET /api/satelite/imagem]', e);
+    res.status(500).json({ error: 'db error' });
+  }
+});
+
+// API que não existe responde 404 em vez da página do ERP
+app.use('/api', (req, res) => res.status(404).json({ error: 'not found' }));
+
+// =============================================================
 // Static frontend
 // =============================================================
 const publicDir = path.join(__dirname, 'public');
@@ -419,6 +660,11 @@ app.get('*', (req, res) => {
 initDb()
   .then(() => {
     app.listen(PORT, () => console.log(`[erp] listening on :${PORT}`));
+    // Satélite: confere passagens novas ao ligar e a cada 12 horas
+    if (process.env.SATELITE_AUTO !== '0') {
+      setTimeout(atualizarSatelite, 30000);
+      setInterval(atualizarSatelite, 12 * 3600000);
+    }
   })
   .catch((err) => {
     console.error('[boot] init failed:', err);

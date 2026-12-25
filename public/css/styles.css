@@ -173,3 +173,11 @@
   align-items: center;
   justify-content: space-between;
 }
+
+/* Mapa dos pastos */
+.table th.text-right { text-align: right; }
+.leaflet-tooltip.rotulo-pasto { background: rgba(28,25,23,.75); color: #fff; border: 0; box-shadow: none; font-weight: 600; padding: 1px 6px; }
+.rotulo-pasto::before { display: none; }
+.canto { background: #fde047; border: 2px solid #1c1917; border-radius: 50%; }
+.canto.meio { background: #fff; opacity: .85; }
+.vigor-img { image-rendering: pixelated; }

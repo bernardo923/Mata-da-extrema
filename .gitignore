@@ -7,3 +7,6 @@ yarn-debug.log*
 yarn-error.log*
 *.log
 .vscode/
+# mapa da fazenda: o repositório é público, então fica só no banco
+dados/
+importacoes/

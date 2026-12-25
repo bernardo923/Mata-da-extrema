@@ -1,6 +1,7 @@
 // ===== Storage Layer (API-backed) =====
 const TOKEN_KEY = 'erp_fazenda_token';
 const API_BASE = ''; // same origin
+const PESAGENS_PEND = 'erp_pesagens_pendentes'; // pesagens digitadas que o servidor ainda não confirmou
 
 const DB = {
   state: {
@@ -102,8 +103,34 @@ const DB = {
     });
     this._lastSyncStatus = 'ok';
     this._updateSyncIndicator();
+    const n = this._resgatarPesagens();
     await this.incorporarCampo();
+    if (n) {
+      this.save();
+      setTimeout(() => U.toast(`${n} pesagem(ns) que não tinham sido salvas foram recuperadas`, 'success'), 600);
+    }
   },
+
+  // ----- Pesagens ainda não confirmadas pelo servidor -----
+  // Ficam copiadas neste aparelho até o salvamento dar certo: sobrevivem a queda de internet,
+  // página fechada e recarga por conflito de versão.
+  _pendentes() {
+    try { return JSON.parse(localStorage.getItem(PESAGENS_PEND)) || []; } catch (e) { return []; }
+  },
+  _gravarPendentes(lista) {
+    try { lista.length ? localStorage.setItem(PESAGENS_PEND, JSON.stringify(lista)) : localStorage.removeItem(PESAGENS_PEND); } catch (e) {}
+  },
+  _resgatarPesagens() {
+    const tem = new Set(this.state.pesagens.map(p => p.id));
+    const animais = new Set(this.state.bovinos.map(b => b.id));
+    const faltam = this._pendentes().filter(p => !tem.has(p.id) && animais.has(p.bovinoId));
+    this._gravarPendentes(faltam);
+    this.state.pesagens.push(...faltam);
+    return faltam.length;
+  },
+  naoSalvo() { return this._versao !== this._versaoSalva; },
+  _versao: 0,
+  _versaoSalva: 0,
 
   // Traz para o estado os lançamentos feitos na tela do vaqueiro (/campo).
   // Idempotente: usa o id do lançamento como id do registro; se já existe, pula.
@@ -144,6 +171,7 @@ const DB = {
     });
     // salva o estado ANTES de marcar como incorporado; se falhar, na próxima carga tenta de novo sem duplicar
     clearTimeout(this._saveTimer);
+    this._saveTimer = null;
     await this._sync();
     if (this._lastSyncStatus !== 'ok') return 0;
     try {
@@ -162,9 +190,15 @@ const DB = {
   // Debounced save: agrupa mutações em rajadas curtas em uma chamada de rede
   save() {
     clearTimeout(this._saveTimer);
-    this._saveTimer = setTimeout(() => this._sync(), 600);
+    this._versao++;
+    this._agendarSync(600);
     this._lastSyncStatus = 'syncing';
     this._updateSyncIndicator();
+  },
+
+  _agendarSync(ms) {
+    clearTimeout(this._saveTimer);
+    this._saveTimer = setTimeout(() => { this._saveTimer = null; this._sync(); }, ms);
   },
 
   async _sync() {
@@ -172,6 +206,8 @@ const DB = {
     this._syncing = true;
     this._lastSyncStatus = 'syncing';
     this._updateSyncIndicator();
+    const versao = this._versao;
+    const enviadas = new Set(this.state.pesagens.map(p => p.id));
     try {
       const r = await this._fetch('/api/state', {
         method: 'PUT',
@@ -180,18 +216,26 @@ const DB = {
       if (r.status === 409) {
         // Outro aparelho/aba salvou depois que esta tela carregou: não sobrescreve.
         this._lastSyncStatus = 'error';
-        if (typeof U !== 'undefined') U.toast('Os dados foram alterados em outro aparelho. Recarregando a versão mais nova — refaça a última alteração.', 'error');
+        this._recarregando = true;
+        if (typeof U !== 'undefined') U.toast('Os dados foram alterados em outro aparelho. Recarregando a versão mais nova — refaça a última alteração (pesagens são recuperadas sozinhas).', 'error');
         setTimeout(() => location.reload(), 2500);
         return;
       }
       if (!r.ok) throw new Error('Falha ao salvar (' + r.status + ')');
       const j = await r.json().catch(() => ({}));
       if (j.updated_at) this._updatedAt = j.updated_at;
+      this._versaoSalva = versao;
+      this._gravarPendentes(this._pendentes().filter(p => !enviadas.has(p.id)));
       this._lastSyncStatus = 'ok';
     } catch (e) {
       console.error('[sync]', e);
       this._lastSyncStatus = 'error';
-      if (typeof U !== 'undefined') U.toast('Falha ao sincronizar — verifique a conexão', 'error');
+      if (e.status === 401) {
+        if (typeof U !== 'undefined') U.toast('Sua sessão expirou. Recarregue a página e entre de novo.', 'error');
+      } else {
+        if (typeof U !== 'undefined') U.toast('Sem conexão — ainda não salvou. Vou tentar de novo sozinho; não feche a página.', 'error');
+        if (!this._saveTimer) this._agendarSync(15000);
+      }
     } finally {
       this._syncing = false;
       this._updateSyncIndicator();
@@ -320,6 +364,7 @@ const DB = {
         ...p,
       };
       DB.state.pesagens.push(novo);
+      DB._gravarPendentes([...DB._pendentes(), novo]);
       DB.save();
       return novo;
     },
@@ -327,10 +372,12 @@ const DB = {
       const i = DB.state.pesagens.findIndex(p => p.id === id);
       if (i < 0) return;
       DB.state.pesagens[i] = { ...DB.state.pesagens[i], ...patch };
+      DB._gravarPendentes(DB._pendentes().map(p => p.id === id ? DB.state.pesagens[i] : p));
       DB.save();
     },
     remove(id) {
       DB.state.pesagens = DB.state.pesagens.filter(p => p.id !== id);
+      DB._gravarPendentes(DB._pendentes().filter(p => p.id !== id));
       DB.save();
     },
     porBovino(bovinoId) {

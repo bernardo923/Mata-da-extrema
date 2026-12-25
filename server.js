@@ -53,6 +53,14 @@ async function initDb() {
       incorporado_em TIMESTAMPTZ
     );
   `);
+  // Cópia de segurança: como o estado estava no início de cada dia em que houve gravação (guarda 60 dias).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS farm_state_backup (
+      dia DATE PRIMARY KEY,
+      data JSONB NOT NULL,
+      criado_em TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
   console.log('[db] schema ready');
 }
 
@@ -100,8 +108,23 @@ app.post('/api/login', (req, res) => {
 });
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, db: !!pool, ts: new Date().toISOString() });
+  res.json({ ok: true, db: !!pool, campo: !!VAQUEIRO_PASSWORD, ts: new Date().toISOString() });
 });
+
+// Guarda a cópia do dia antes da primeira gravação. Falha aqui nunca impede de salvar.
+let diaBackup = null;
+async function backupDoDia() {
+  const dia = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10); // horário de Brasília
+  if (diaBackup === dia) return;
+  try {
+    await pool.query(
+      `INSERT INTO farm_state_backup (dia, data)
+       SELECT $1::date, data FROM farm_state WHERE id = 1 AND data <> '{}'::jsonb
+       ON CONFLICT (dia) DO NOTHING`, [dia]);
+    await pool.query(`DELETE FROM farm_state_backup WHERE dia < $1::date - 60`, [dia]);
+    diaBackup = dia;
+  } catch (e) { console.error('[backup]', e); }
+}
 
 // =============================================================
 // State CRUD (single-row JSONB blob)
@@ -136,6 +159,7 @@ app.put('/api/state', auth, async (req, res) => {
       memoryFallback = { data, updated_at: new Date().toISOString() };
       return res.json({ ok: true, updated_at: memoryFallback.updated_at });
     }
+    await backupDoDia();
     // Sem versão base (tela antiga, aberta antes desta atualização): só grava se a linha ainda não tem dados.
     const r = base
       ? await pool.query(
@@ -232,7 +256,8 @@ async function lerCampo({ pendentes = false, limite = null } = {}) {
 app.get('/api/campo/ref', authCampo, async (req, res) => {
   try {
     const st = await lerEstado();
-    const pend = await lerCampo({ pendentes: true });
+    // do mais antigo para o mais novo: se o animal foi pesado duas vezes no dia, vale a última
+    const pend = (await lerCampo({ pendentes: true })).reverse();
     const pesagens = [...(st.pesagens || [])];
     const entradas = [...(st.racaoEntradas || [])];
     const consumos = [...(st.racaoConsumos || [])];
@@ -257,6 +282,7 @@ app.get('/api/campo/ref', authCampo, async (req, res) => {
         loteId: b.loteId || null,
         pesoAtual: u ? u.pesoKg : (b.pesoEntrada || 0),
         dataPeso: u ? u.data : (b.dataEntrada || null),
+        pesadoEm: u ? u.data : null, // só pesagem de verdade (não conta o peso de entrada)
       };
     });
     const lotes = (st.lotes || []).map(l => ({

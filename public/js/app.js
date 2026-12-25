@@ -50,13 +50,12 @@ const App = {
     });
     document.getElementById('btn-quick-add').addEventListener('click', () => App.quickAdd());
     window.addEventListener('hashchange', () => this.render());
-    // best-effort flush before unload
-    window.addEventListener('beforeunload', () => {
-      if (DB._saveTimer) {
-        clearTimeout(DB._saveTimer);
-        // sync attempt is best-effort; sendBeacon would be ideal but auth header isn't supported there
-        try { DB._sync(); } catch (e) {}
-      }
+    // se ainda há algo sem salvar, tenta salvar e o navegador pergunta antes de fechar
+    window.addEventListener('beforeunload', e => {
+      if (!DB.naoSalvo() || DB._recarregando) return;
+      if (DB._saveTimer) { clearTimeout(DB._saveTimer); DB._saveTimer = null; DB._sync(); }
+      e.preventDefault();
+      e.returnValue = '';
     });
     if (!location.hash) location.hash = '#/dashboard';
     this.render();

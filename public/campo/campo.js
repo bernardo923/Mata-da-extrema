@@ -61,8 +61,18 @@ const C = {
   // ---------- rede ----------
   token() { return localStorage.getItem(K.token); },
   async api(url, opts = {}) {
+    const { limite = 30000, ...resto } = opts;
     const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + C.token() };
-    const r = await fetch(url, { ...opts, headers });
+    // sinal fraco: desiste depois do limite em vez de travar a fila (reenviar não duplica)
+    const ctl = new AbortController();
+    const relogio = setTimeout(() => ctl.abort(), limite);
+    try {
+      return await C.responder(await fetch(url, { ...resto, headers, signal: ctl.signal }));
+    } finally {
+      clearTimeout(relogio);
+    }
+  },
+  async responder(r) {
     if (r.status === 401) {
       localStorage.removeItem(K.token);
       C.mostrarLogin();
@@ -94,7 +104,8 @@ const C = {
     const item = { id: C.uid(), tipo, payload, criadoEm: new Date().toISOString() };
     if (anexo) item.anexo = anexo;
     C.fila.push(item);
-    if (!C.salvarFila()) {
+    let ok = C.salvarFila();
+    if (!ok) {
       // sem espaço: tenta guardar sem a foto
       if (anexo) {
         delete item.anexo;
@@ -104,7 +115,17 @@ const C = {
     }
     C.status();
     C.enviar();
-    return item;
+    return ok; // false = não ficou guardado no celular (o aviso de erro já está na tela)
+  },
+
+  // Depois que o servidor aceitou: atualiza a lista local, para o animal continuar
+  // como pesado mesmo se o sinal cair antes de baixar a lista nova.
+  aplicarNoRef(f) {
+    if (f.tipo !== 'pesagem') return;
+    const b = C.bovino(f.payload.bovinoId);
+    if (!b || (b.pesadoEm && b.pesadoEm > f.payload.data)) return;
+    b.pesoAtual = f.payload.pesoKg;
+    b.dataPeso = b.pesadoEm = f.payload.data;
   },
 
   async enviar() {
@@ -117,11 +138,14 @@ const C = {
         const pacote = C.fila.filter(f => !f.erro).slice(0, 8);
         const r = await C.api('/api/campo/lancamentos', {
           method: 'POST',
+          limite: pacote.some(f => f.anexo) ? 120000 : 30000,
           body: JSON.stringify({ lancamentos: pacote.map(({ id, tipo, payload, anexo }) => ({ id, tipo, payload, anexo })) }),
         });
         const aceitos = new Set(r.aceitos || []);
         const rejeit = {};
         (r.rejeitados || []).forEach(x => { if (x.id) rejeit[x.id] = x.error; });
+        pacote.filter(f => aceitos.has(f.id)).forEach(C.aplicarNoRef);
+        if (C.ref) C.gravar(K.ref, C.ref);
         C.fila = C.fila.filter(f => !aceitos.has(f.id));
         C.fila.forEach(f => { if (rejeit[f.id]) f.erro = rejeit[f.id]; });
         C.salvarFila();
@@ -164,13 +188,11 @@ const C = {
   bovino(id) { return (C.ref?.bovinos || []).find(b => b.id === id); },
   lote(id) { return (C.ref?.lotes || []).find(l => l.id === id); },
 
-  // pesagens de hoje (fila + já enviadas)
+  // pesagens de hoje (já enviadas + as que ainda estão no celular)
   pesadosHoje() {
     const hoje = C.hoje();
     const m = {};
-    (C.ref?.recentes || []).forEach(r => {
-      if (r.tipo === 'pesagem' && r.payload.data === hoje) m[r.payload.bovinoId] = r.payload.pesoKg;
-    });
+    (C.ref?.bovinos || []).forEach(b => { if (b.pesadoEm === hoje) m[b.id] = b.pesoAtual; });
     C.fila.forEach(f => {
       if (f.tipo === 'pesagem' && f.payload.data === hoje) m[f.payload.bovinoId] = f.payload.pesoKg;
     });
@@ -403,7 +425,7 @@ const C = {
         </span>
         <span class="item-valor">${hoje != null ? '✓ ' + C.kg(hoje) : '›'}</span>
       </button>`;
-    }).join('') || `<div class="vazio">${(C.ref?.bovinos || []).length ? 'Nenhum animal com esse brinco' : 'Nenhum animal ativo. Conecte à internet para baixar a lista.'}</div>`;
+    }).join('') + (lista.length > 80 ? `<div class="vazio">Mostrando 80 de ${lista.length}. Digite o brinco para achar os outros.</div>` : '') || `<div class="vazio">${(C.ref?.bovinos || []).length ? 'Nenhum animal com esse brinco' : 'Nenhum animal ativo. Conecte à internet para baixar a lista.'}</div>`;
   },
 
   // ----- Pesagem: um animal -----
@@ -445,17 +467,19 @@ const C = {
       e.preventDefault();
       const kg = C.num(peso.value);
       if (!(kg > 0 && kg < 2500)) { C.aviso('Peso inválido', 'erro'); peso.focus(); return; }
+      const jaHoje = C.pesadosHoje()[b.id];
+      if (jaHoje != null && !confirm(`O brinco ${b.brinco} já foi pesado hoje: ${C.kg(jaHoje)}.\n\nTrocar para ${C.kg(kg)}?`)) { peso.focus(); return; }
       if (u.peso > 0 && Math.abs(kg - u.peso) / u.peso > 0.25) {
         if (!confirm(`O peso ${C.kg(kg)} está bem diferente do último (${C.kg(u.peso)}).\n\nEstá certo?`)) { peso.focus(); return; }
       }
-      C.enfileirar('pesagem', {
+      const guardou = C.enfileirar('pesagem', {
         bovinoId: b.id,
         pesoKg: kg,
         data: main.querySelector('#data').value || C.hoje(),
         observacoes: main.querySelector('#obs').value.trim(),
       });
       C.vibrar();
-      C.aviso(`Brinco ${b.brinco}: ${C.kg(kg)} salvo`, 'ok');
+      if (guardou) C.aviso(`Brinco ${b.brinco}: ${C.kg(kg)} salvo`, 'ok');
       location.replace('#pesar');
     });
   },
@@ -570,9 +594,9 @@ const C = {
       const payload = { tipoRacao: nome, kg, data: q('#data').value || C.hoje(), observacoes: q('#obs').value.trim() };
       if (consumo) payload.loteId = loteSel || null;
       else payload.fornecedor = q('#forn').value.trim();
-      C.enfileirar(tipo, payload);
+      const guardou = C.enfileirar(tipo, payload);
       C.vibrar();
-      C.aviso(`${consumo ? 'Consumo' : 'Entrada'} de ${C.kg(kg)} salvo`, 'ok');
+      if (guardou) C.aviso(`${consumo ? 'Consumo' : 'Entrada'} de ${C.kg(kg)} salvo`, 'ok');
       C.ir('#');
     });
   },
@@ -628,13 +652,13 @@ const C = {
       if (!(valor > 0)) { C.aviso('Informe o valor', 'erro'); return; }
       const fornecedor = q('#forn').value.trim();
       if (!fornecedor) { C.aviso('Informe o fornecedor', 'erro'); return; }
-      C.enfileirar('conta', {
+      const guardou = C.enfileirar('conta', {
         fornecedor, valor,
         vencimento: q('#venc').value,
         descricao: q('#desc').value.trim(),
       }, anexo);
       C.vibrar();
-      C.aviso('Conta enviada para aprovação', 'ok');
+      if (guardou) C.aviso('Conta enviada para aprovação', 'ok');
       C.ir('#');
     });
   },
@@ -712,6 +736,9 @@ const C = {
     window.addEventListener('offline', () => { C.online = false; C.status(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) C.enviar(); });
     setInterval(() => C.enviar(), 60000);
+
+    // pede ao celular para não apagar a fila quando faltar espaço
+    try { navigator.storage && navigator.storage.persist && navigator.storage.persist().catch(() => {}); } catch (e) {}
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('sw.js').catch(() => {});

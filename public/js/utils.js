@@ -9,7 +9,8 @@ const U = {
 
   todayISO() {
     const d = new Date();
-    return d.toISOString().slice(0, 10);
+    // data local (em UTC, depois das 21h já viraria o dia seguinte)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   },
 
   formatDate(iso) {

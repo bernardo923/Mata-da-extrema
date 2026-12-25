@@ -571,6 +571,7 @@ Views.pesagens = function () {
     <div class="flex items-center justify-between mb-4">
       <div class="text-sm text-stone-500">${lista.length} pesagem(ns) registrada(s)</div>
       <div class="flex gap-2">
+        <button class="btn btn-secondary" onclick="Views.pesagensDoCampo()">Buscar do campo</button>
         <button class="btn btn-secondary" onclick="Views.pesagensImport()">Importar CSV</button>
         <button class="btn btn-secondary" onclick="Views.pesagemBatch()">+ Pesagem em lote</button>
         <button class="btn btn-primary" onclick="Views.pesagemForm()">+ Pesagem individual</button>
@@ -634,9 +635,25 @@ Views.pesagemForm = function (pesagemId, bovinoIdPre) {
   });
 };
 
+// Traz as pesagens que o vaqueiro lançou depois que esta página foi aberta
+Views.pesagensDoCampo = async function () {
+  const n = await DB.incorporarCampo();
+  if (!n && DB._lastSyncStatus === 'ok') U.toast('Nenhuma pesagem nova do campo');
+  App.render();
+};
+
+// Rascunho da pesagem em lote: guardado a cada peso digitado
+const LOTE_RASCUNHO = 'erp_pesagem_lote_rascunho';
+
 Views.pesagemBatch = function () {
   const lotes = DB.lotes.list();
+  let rasc = null;
+  try { rasc = JSON.parse(localStorage.getItem(LOTE_RASCUNHO)); } catch (e) {}
+  if (!rasc || !Object.keys(rasc.pesos || {}).length) rasc = { data: U.todayISO(), pesos: {} };
+  const guardar = () => { try { localStorage.setItem(LOTE_RASCUNHO, JSON.stringify(rasc)); } catch (e) {} };
+  const nRasc = Object.keys(rasc.pesos).length;
   U.modal('Pesagem em lote', `
+    ${nRasc ? `<div class="mb-3 text-sm bg-amber-50 border border-amber-200 rounded p-2">Recuperei ${nRasc} peso(s) digitados que ainda não tinham sido salvos. <button class="underline" id="batch-limpar">Começar do zero</button></div>` : ''}
     <div class="mb-3">
       <label class="field-label">Filtrar por lote</label>
       <select id="batch-lote" class="select">
@@ -646,7 +663,7 @@ Views.pesagemBatch = function () {
     </div>
     <div class="mb-3">
       <label class="field-label">Data da pesagem</label>
-      <input id="batch-data" type="date" class="input" value="${U.todayISO()}" />
+      <input id="batch-data" type="date" class="input" value="${rasc.data || U.todayISO()}" />
     </div>
     <div id="batch-list"></div>
     <div class="flex justify-end gap-2 pt-3 border-t border-stone-200 mt-3">
@@ -656,7 +673,8 @@ Views.pesagemBatch = function () {
   `, body => {
     const renderList = () => {
       const loteId = body.querySelector('#batch-lote').value;
-      const bovinos = loteId ? DB.bovinos.porLote(loteId) : DB.bovinos.ativos();
+      const bovinos = [...(loteId ? DB.bovinos.porLote(loteId) : DB.bovinos.ativos())]
+        .sort((a, b) => String(a.brinco).localeCompare(String(b.brinco), 'pt-BR', { numeric: true }));
       body.querySelector('#batch-list').innerHTML = `
         <table class="table">
           <thead><tr><th>Brinco</th><th>Nome</th><th class="text-right">Peso anterior</th><th class="text-right">Novo peso (kg)</th></tr></thead>
@@ -666,7 +684,7 @@ Views.pesagemBatch = function () {
                 <td class="font-mono">${U.esc(b.brinco)}</td>
                 <td>${U.esc(b.nome)}</td>
                 <td class="text-right text-stone-500">${U.num(DB.pesagens.pesoAtual(b.id), 0)} kg</td>
-                <td class="text-right"><input class="input batch-input" data-bovino="${b.id}" type="number" step="0.1" placeholder="—" style="text-align:right" /></td>
+                <td class="text-right"><input class="input batch-input" data-bovino="${b.id}" value="${rasc.pesos[b.id] || ''}" type="number" step="0.1" placeholder="—" style="text-align:right" /></td>
               </tr>
             `).join('')}
           </tbody>
@@ -675,17 +693,30 @@ Views.pesagemBatch = function () {
     };
     renderList();
     body.querySelector('#batch-lote').addEventListener('change', renderList);
+    body.querySelector('#batch-list').addEventListener('input', e => {
+      if (!e.target.dataset.bovino) return;
+      if (e.target.value) rasc.pesos[e.target.dataset.bovino] = e.target.value;
+      else delete rasc.pesos[e.target.dataset.bovino];
+      guardar();
+    });
+    body.querySelector('#batch-data').addEventListener('change', e => { rasc.data = e.target.value; guardar(); });
+    body.querySelector('#batch-limpar')?.addEventListener('click', () => {
+      localStorage.removeItem(LOTE_RASCUNHO);
+      Views.pesagemBatch();
+    });
     body.querySelector('#batch-save').addEventListener('click', () => {
       const data = body.querySelector('#batch-data').value;
-      const inputs = body.querySelectorAll('.batch-input');
+      if (!data) { U.toast('Informe a data da pesagem', 'error'); return; }
       let count = 0;
-      inputs.forEach(inp => {
-        const v = parseFloat(inp.value);
-        if (v > 0) {
-          DB.pesagens.add({ bovinoId: inp.dataset.bovino, data, pesoKg: v });
+      // vale para todos os pesos digitados, mesmo os de outro lote do filtro
+      Object.entries(rasc.pesos).forEach(([bovinoId, peso]) => {
+        const v = parseFloat(peso);
+        if (v > 0 && DB.bovinos.get(bovinoId)?.status === 'ativo') {
+          DB.pesagens.add({ bovinoId, data, pesoKg: v });
           count++;
         }
       });
+      localStorage.removeItem(LOTE_RASCUNHO);
       U.closeModal();
       U.toast(`${count} pesagem(ns) salva(s)`, 'success');
       App.render();

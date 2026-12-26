@@ -114,8 +114,13 @@ textarea.entrada { min-height: 70px; resize: vertical; font-size: 16px; }
 .animal.feito .brinco { background: #ecfccb; color: #3f6212; }
 .cartao { background: #fff; border-radius: 14px; box-shadow: 0 0 0 1px #e7e5e4; padding: 16px; margin-bottom: 16px; }
 .cartao-topo { display: flex; align-items: center; gap: 12px; }
-.contador { text-align: center; font-size: 14px; color: #57534e; margin: 4px 0 12px; }
-.contador b { color: #1c1917; }
+.painel { background: #1c1917; color: #fff; border-radius: 14px; padding: 12px 14px; margin: 0 0 14px; }
+.painel-topo { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; color: #d6d3d1; margin-bottom: 8px; }
+.painel-topo b { color: #fff; }
+.painel-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.painel-rot { font-size: 13px; color: #d6d3d1; }
+.painel-val { font-size: 26px; font-weight: 800; line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.painel-sub { font-size: 14px; color: #d6d3d1; font-variant-numeric: tabular-nums; }
 
 .estoque { display: flex; justify-content: space-between; align-items: baseline; padding: 12px 14px; border-radius: 12px; background: #fff; box-shadow: 0 0 0 1px #e7e5e4; margin-bottom: 8px; }
 .estoque.baixo { box-shadow: 0 0 0 2px #f59e0b; }

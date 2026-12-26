@@ -159,6 +159,7 @@ const C = {
       C.enviando = false;
       C.status();
       if (C.rota().tela === '') C.render();
+      C.painelPeso();
     }
   },
 
@@ -197,6 +198,25 @@ const C = {
       if (f.tipo === 'pesagem' && f.payload.data === hoje) m[f.payload.bovinoId] = f.payload.pesoKg;
     });
     return m;
+  },
+
+  // média por cabeça e arrobas do que já foi pesado hoje, no lote escolhido (ou em todos)
+  painelPeso() {
+    const el = document.getElementById('painel-peso');
+    if (!el) return;
+    const loteId = sessionStorage.getItem('campo_lote') || '';
+    const pesados = C.pesadosHoje();
+    const lista = (C.ref?.bovinos || []).filter(b => !loteId || b.loteId === loteId);
+    const pesos = lista.filter(b => pesados[b.id] != null).map(b => +pesados[b.id] || 0);
+    const n = pesos.length, kg = pesos.reduce((s, p) => s + p, 0);
+    const arroba = v => new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(v * (C.ref?.rendimento || 0.52) / 15) + ' @';
+    const nome = loteId ? 'Lote ' + (C.lote(loteId)?.nome || '') : 'Todos os lotes';
+    el.innerHTML = `
+      <div class="painel-topo"><span>${C.esc(nome)}</span><span><b>${n}</b> de ${lista.length} pesados hoje</span></div>
+      <div class="painel-nums">
+        <div><div class="painel-rot">Média por cabeça</div><div class="painel-val">${n ? C.kg(kg / n) : '—'}</div><div class="painel-sub">${n ? arroba(kg / n) : 'nenhum pesado'}</div></div>
+        <div><div class="painel-rot">Arrobas totais</div><div class="painel-val">${n ? arroba(kg) : '—'}</div><div class="painel-sub">${n ? C.kg(kg) : 'nenhum pesado'}</div></div>
+      </div>`;
   },
 
   // último peso conhecido, considerando o que ainda está no celular
@@ -377,7 +397,7 @@ const C = {
           ${lotes.map(l => `<button class="chip ${loteSel === l.id ? 'ativo' : ''}" data-lote="${C.esc(l.id)}">${C.esc(l.nome)}</button>`).join('')}
         </div>` : ''}
       </div>
-      <div id="contador" class="contador"></div>
+      <div id="painel-peso" class="painel"></div>
       <div id="animais" class="lista"></div>
     `;
     const busca = main.querySelector('#busca');
@@ -407,8 +427,6 @@ const C = {
     const pesados = C.pesadosHoje();
     const t = (termo || '').trim().toLowerCase();
     let lista = (C.ref?.bovinos || []).filter(b => !loteId || b.loteId === loteId);
-    const total = lista.length;
-    const feitos = lista.filter(b => pesados[b.id] != null).length;
     if (t) {
       lista = lista.filter(b => String(b.brinco).toLowerCase().includes(t) || String(b.nome).toLowerCase().includes(t));
       // brinco exato ou começando com o termo vem primeiro
@@ -421,7 +439,7 @@ const C = {
       // sem busca: quem falta pesar hoje primeiro
       lista.sort((a, b) => (pesados[a.id] != null) - (pesados[b.id] != null) || String(a.brinco).localeCompare(String(b.brinco), 'pt-BR', { numeric: true }));
     }
-    document.getElementById('contador').innerHTML = `<b>${feitos}</b> de ${total} pesados hoje`;
+    C.painelPeso();
     document.getElementById('animais').innerHTML = lista.slice(0, 80).map(b => {
       const hoje = pesados[b.id];
       const u = C.ultimoPeso(b);
@@ -444,6 +462,7 @@ const C = {
     const u = C.ultimoPeso(b);
     const lote = C.lote(b.loteId);
     main.innerHTML = `
+      <div id="painel-peso" class="painel"></div>
       <div class="cartao">
         <div class="cartao-topo">
           <span class="brinco">${C.esc(b.brinco || '—')}</span>
@@ -470,6 +489,7 @@ const C = {
         <button class="botao" type="submit">Salvar e pesar o próximo</button>
       </form>
     `;
+    C.painelPeso();
     const peso = main.querySelector('#peso');
     peso.focus();
     main.querySelector('#f').addEventListener('submit', e => {

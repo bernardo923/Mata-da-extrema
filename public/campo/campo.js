@@ -126,6 +126,7 @@ const C = {
     if (!b || (b.pesadoEm && b.pesadoEm > f.payload.data)) return;
     b.pesoAtual = f.payload.pesoKg;
     b.dataPeso = b.pesadoEm = f.payload.data;
+    if (f.payload.turmaId) b.turmaId = f.payload.turmaId;
   },
 
   async enviar() {
@@ -187,6 +188,17 @@ const C = {
 
   // ---------- dados derivados ----------
   bovino(id) { return (C.ref?.bovinos || []).find(b => b.id === id); },
+  // turmas: gado separado por peso, juntando lotes. Só aparecem se foram criadas no ERP
+  turma(id) { return (C.ref?.turmas || []).find(t => t.id === id); },
+  turmaPorPeso(kg) {
+    if (C.ref?.turmaNaPesagem === false) return null;
+    return (C.ref?.turmas || []).filter(t => t.kgMin != null && kg >= t.kgMin).sort((a, b) => b.kgMin - a.kgMin)[0] || null;
+  },
+  turmaDe(b) {
+    let id = b.turmaId;
+    C.fila.forEach(f => { if (f.tipo === 'pesagem' && f.payload.bovinoId === b.id && f.payload.turmaId) id = f.payload.turmaId; });
+    return C.turma(id);
+  },
   lote(id) { return (C.ref?.lotes || []).find(l => l.id === id); },
 
   // pesagens de hoje (já enviadas + as que ainda estão no celular)
@@ -216,7 +228,17 @@ const C = {
       <div class="painel-nums">
         <div><div class="painel-rot">Média por cabeça</div><div class="painel-val">${n ? C.kg(kg / n) : '—'}</div><div class="painel-sub">${n ? arroba(kg / n) : 'nenhum pesado'}</div></div>
         <div><div class="painel-rot">Arrobas totais</div><div class="painel-val">${n ? arroba(kg) : '—'}</div><div class="painel-sub">${n ? C.kg(kg) : 'nenhum pesado'}</div></div>
-      </div>`;
+      </div>
+      ${C.rota().param ? '' : C.painelTurmas(lista.filter(b => pesados[b.id] != null), pesados)}`;
+  },
+  // quantos dos pesados hoje foram para cada turma
+  painelTurmas(feitos, pesados) {
+    const ts = C.ref?.turmaNaPesagem === false ? [] : (C.ref?.turmas || []);
+    if (!ts.length) return '';
+    return `<div class="painel-turmas">${ts.map(t => {
+      const k = feitos.filter(b => C.turmaDe(b)?.id === t.id).map(b => +pesados[b.id] || 0);
+      return `<span class="turma-mini" style="background:${C.esc(t.cor)}"><b>${C.esc(t.nome)} ${k.length}</b>${k.length ? ' · ' + Math.round(k.reduce((s, x) => s + x, 0) / k.length) + ' kg' : ''}</span>`;
+    }).join('')}</div>`;
   },
 
   // último peso conhecido, considerando o que ainda está no celular
@@ -251,7 +273,7 @@ const C = {
     switch (tipo) {
       case 'pesagem': {
         const b = C.bovino(p.bovinoId);
-        return { icone: '⚖️', titulo: `Brinco ${b ? b.brinco : '?'}${b && b.nome ? ' · ' + b.nome : ''}`, valor: C.kg(p.pesoKg), sub: C.data(p.data) };
+        return { icone: '⚖️', titulo: `Brinco ${b ? b.brinco : '?'}${b && b.nome ? ' · ' + b.nome : ''}`, valor: C.kg(p.pesoKg), sub: C.data(p.data) + (C.turma(p.turmaId) ? ' · ' + C.turma(p.turmaId).nome : '') };
       }
       case 'consumo': {
         const l = p.loteId ? C.lote(p.loteId) : null;
@@ -260,8 +282,8 @@ const C = {
       case 'entradaRacao':
         return { icone: '🚚', titulo: `Chegou: ${p.tipoRacao}`, valor: C.kg(p.kg), sub: `${p.fornecedor ? p.fornecedor + ' · ' : ''}${C.data(p.data)}` };
       case 'mudancaPasto': {
-        const l = C.lote(p.loteId), pa = (C.ref?.pastos || []).find(x => x.id === p.pastoId);
-        return { icone: '🌿', titulo: `${l ? l.nome : 'Lote'} mudou de pasto`, valor: pa ? pa.nome : '', sub: C.data(p.data) };
+        const l = p.turmaId ? C.turma(p.turmaId) : C.lote(p.loteId), pa = (C.ref?.pastos || []).find(x => x.id === p.pastoId);
+        return { icone: '🌿', titulo: `${l ? l.nome : 'Gado'} mudou de pasto`, valor: pa ? pa.nome : '', sub: C.data(p.data) };
       }
       case 'conta':
         return { icone: '🧾', titulo: p.fornecedor, valor: C.dinheiro(p.valor), sub: `vence ${C.data(p.vencimento)}${p.descricao ? ' · ' + p.descricao : ''}` };
@@ -331,7 +353,7 @@ const C = {
         </button>
         ${(C.ref?.pastos || []).length ? `<button class="tile" onclick="C.ir('#pasto')">
           <span class="tile-icone">🌿</span>
-          <span><div class="tile-nome">Mudar de pasto</div><div class="tile-info">Troca de lote</div></span>
+          <span><div class="tile-nome">Mudar de pasto</div><div class="tile-info">Lote ou turma</div></span>
         </button>` : ''}
       </div>
 
@@ -474,10 +496,12 @@ const C = {
         <div class="ajuda" style="margin-top:12px">Último peso: <b>${u.peso ? C.kg(u.peso) : '—'}</b> ${u.data ? '(' + C.data(u.data) + ')' : ''}</div>
       </div>
       <form id="f">
+        <div id="turma-caixa" class="turma-caixa" aria-live="polite" hidden></div>
         <div class="campo">
           <label class="rotulo" for="peso">Peso (kg)</label>
           <input id="peso" name="peso" class="entrada grande" inputmode="decimal" autocomplete="off" placeholder="0" required />
         </div>
+        <div id="turma-troca" class="campo" hidden><label class="rotulo">Trocar a turma</label><div class="chips"></div></div>
         <div class="campo">
           <label class="rotulo" for="data">Data</label>
           <input id="data" name="data" class="entrada" type="date" value="${C.hoje()}" max="${C.hoje()}" required />
@@ -492,6 +516,23 @@ const C = {
     C.painelPeso();
     const peso = main.querySelector('#peso');
     peso.focus();
+    // a turma sai do peso; se o vaqueiro tocar em outra, vale a escolha dele
+    const caixa = main.querySelector('#turma-caixa'), troca = main.querySelector('#turma-troca');
+    let escolhida = null, turma = null;
+    const mostrarTurma = () => {
+      const kg = C.num(peso.value), sug = C.turmaPorPeso(1e6) ? C.turmaPorPeso(kg) : null;
+      if (!C.turmaPorPeso(1e6)) return; // nenhuma turma com corte de peso
+      turma = kg >= 50 ? escolhida || sug : null;
+      caixa.hidden = false;
+      troca.hidden = !turma;
+      caixa.style.background = turma ? turma.cor : '';
+      caixa.classList.toggle('cheia', !!turma);
+      caixa.innerHTML = turma ? `<span>Vai para a turma</span><b>${C.esc(turma.nome)}</b>` : '<span>Digite o peso para ver a turma</span>';
+      troca.querySelector('.chips').innerHTML = C.ref.turmas.map(t => `<button type="button" class="chip ${turma && t.id === turma.id ? 'ativo' : ''}" data-id="${C.esc(t.id)}">${C.esc(t.nome)}</button>`).join('');
+    };
+    peso.addEventListener('input', () => { escolhida = null; mostrarTurma(); });
+    troca.addEventListener('click', ev => { const t = ev.target.closest('[data-id]'); if (t) { escolhida = C.turma(t.dataset.id); mostrarTurma(); } });
+    mostrarTurma();
     main.querySelector('#f').addEventListener('submit', e => {
       e.preventDefault();
       const kg = C.num(peso.value);
@@ -506,9 +547,10 @@ const C = {
         pesoKg: kg,
         data: main.querySelector('#data').value || C.hoje(),
         observacoes: main.querySelector('#obs').value.trim(),
+        ...(turma ? { turmaId: turma.id } : {}),
       });
       C.vibrar();
-      if (guardou) C.aviso(`Brinco ${b.brinco}: ${C.kg(kg)} salvo`, 'ok');
+      if (guardou) C.aviso(`Brinco ${b.brinco}: ${C.kg(kg)} salvo${turma ? ', turma ' + turma.nome : ''}`, 'ok');
       location.replace('#pesar');
     });
   },
@@ -631,19 +673,22 @@ const C = {
   },
 
   // ----- Mudança de pasto -----
-  pastoAtual(loteId) {
-    let id = C.lote(loteId)?.pastoId || null;
-    C.fila.forEach(f => { if (f.tipo === 'mudancaPasto' && f.payload.loteId === loteId) id = f.payload.pastoId; });
+  pastoAtual(quem) { // id de lote ou de turma
+    let id = (C.turma(quem) || C.lote(quem))?.pastoId || null;
+    C.fila.forEach(f => { if (f.tipo === 'mudancaPasto' && (f.payload.turmaId || f.payload.loteId) === quem) id = f.payload.pastoId; });
     return (C.ref?.pastos || []).find(p => p.id === id);
   },
 
   telaPasto(main) {
-    const lotes = C.ref?.lotes || [], pastos = C.ref?.pastos || [];
+    const pastos = C.ref?.pastos || [], turmas = C.ref?.turmas || [];
+    // com turmas, o lote só aparece para os animais que ainda não estão em nenhuma
+    const lotes = [...turmas.map(t => ({ ...t, txt: `${t.nome} (${t.cabecas})` })),
+      ...(C.ref?.lotes || []).filter(l => !turmas.length || l.semTurma > 0).map(l => ({ ...l, txt: turmas.length ? `${l.nome} sem turma (${l.semTurma})` : `${l.nome} (${l.cabecas})` }))];
     main.innerHTML = `
       <form id="f">
         <div class="campo">
-          <label class="rotulo">Qual lote mudou</label>
-          <div class="chips" id="lotes">${lotes.map(l => `<button type="button" class="chip" data-id="${C.esc(l.id)}">${C.esc(l.nome)} (${l.cabecas})</button>`).join('')}</div>
+          <label class="rotulo">${turmas.length ? 'Qual turma mudou' : 'Qual lote mudou'}</label>
+          <div class="chips" id="lotes">${lotes.map(l => `<button type="button" class="chip" data-id="${C.esc(l.id)}">${C.esc(l.txt)}</button>`).join('')}</div>
           <div id="onde" class="ajuda"></div>
         </div>
         <div class="campo">
@@ -670,9 +715,9 @@ const C = {
     }));
     q('#f').addEventListener('submit', ev => {
       ev.preventDefault();
-      if (!sel.lotes) { C.aviso('Escolha o lote', 'erro'); return; }
+      if (!sel.lotes) { C.aviso('Escolha quem mudou', 'erro'); return; }
       if (!sel.pastos) { C.aviso('Escolha o pasto', 'erro'); return; }
-      const guardou = C.enfileirar('mudancaPasto', { loteId: sel.lotes, pastoId: sel.pastos, data: q('#data').value || C.hoje(), observacoes: q('#obs').value.trim() });
+      const guardou = C.enfileirar('mudancaPasto', { ...(C.turma(sel.lotes) ? { turmaId: sel.lotes } : { loteId: sel.lotes }), pastoId: sel.pastos, data: q('#data').value || C.hoje(), observacoes: q('#obs').value.trim() });
       C.vibrar();
       if (guardou) C.aviso('Mudança de pasto salva', 'ok');
       C.ir('#');

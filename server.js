@@ -223,7 +223,7 @@ function validarLancamento(l) {
       if (!str(p.bovinoId, 80)) return { error: 'bovino obrigatório' };
       if (!isISODate(p.data)) return { error: 'data inválida' };
       if (!(pesoKg > 0 && pesoKg < 2500)) return { error: 'peso inválido' };
-      return { payload: { bovinoId: str(p.bovinoId, 80), data: p.data, pesoKg, observacoes: str(p.observacoes) } };
+      return { payload: { bovinoId: str(p.bovinoId, 80), data: p.data, pesoKg, observacoes: str(p.observacoes), ...(str(p.turmaId, 80) ? { turmaId: str(p.turmaId, 80) } : {}) } };
     }
     case 'consumo': {
       const kg = num(p.kg);
@@ -247,10 +247,10 @@ function validarLancamento(l) {
       return { payload: { fornecedor: str(p.fornecedor, 120), descricao: str(p.descricao), valor, vencimento: p.vencimento } };
     }
     case 'mudancaPasto': {
-      if (!str(p.loteId, 80)) return { error: 'lote obrigatório' };
+      if (!str(p.loteId, 80) && !str(p.turmaId, 80)) return { error: 'lote ou turma obrigatório' };
       if (!str(p.pastoId, 80)) return { error: 'pasto obrigatório' };
       if (!isISODate(p.data)) return { error: 'data inválida' };
-      return { payload: { loteId: str(p.loteId, 80), pastoId: str(p.pastoId, 80), data: p.data, observacoes: str(p.observacoes) } };
+      return { payload: { loteId: str(p.turmaId, 80) ? null : str(p.loteId, 80), turmaId: str(p.turmaId, 80) || null, pastoId: str(p.pastoId, 80), data: p.data, observacoes: str(p.observacoes) } };
     }
     default:
       return { error: 'tipo desconhecido' };
@@ -290,12 +290,16 @@ app.get('/api/campo/ref', authCampo, async (req, res) => {
     const entradas = [...(st.racaoEntradas || [])];
     const consumos = [...(st.racaoConsumos || [])];
     const movs = [...(st.movimentacoes || [])];
+    // turma de cada animal: vale a mudança mais recente, contando as pesagens ainda não incorporadas
+    const turmas = (st.turmas || []).filter(t => !t.arquivada), emUso = new Set(turmas.map(t => t.id)), turmaDe = {};
+    const anotarTurma = (id, turmaId, data) => { if (!turmaDe[id] || data >= turmaDe[id].data) turmaDe[id] = { turmaId, data }; };
+    (st.bovinos || []).forEach(b => (b.turmas || []).forEach(t => anotarTurma(b.id, t.turmaId, t.data)));
     pend.forEach(r => {
       const p = r.payload;
-      if (r.tipo === 'pesagem') pesagens.push({ bovinoId: p.bovinoId, data: p.data, pesoKg: p.pesoKg });
+      if (r.tipo === 'pesagem') { pesagens.push({ bovinoId: p.bovinoId, data: p.data, pesoKg: p.pesoKg }); if (emUso.has(p.turmaId)) anotarTurma(p.bovinoId, p.turmaId, p.data); }
       if (r.tipo === 'entradaRacao') entradas.push({ tipo: p.tipoRacao, kg: p.kg, data: p.data });
       if (r.tipo === 'consumo') consumos.push({ tipo: p.tipoRacao, kg: p.kg, data: p.data, loteId: p.loteId });
-      if (r.tipo === 'mudancaPasto') movs.push({ loteId: p.loteId, pastoId: p.pastoId, data: p.data });
+      if (r.tipo === 'mudancaPasto') movs.push({ loteId: p.loteId, turmaId: p.turmaId, pastoId: p.pastoId, data: p.data });
     });
 
     const ultimaPesagem = {};
@@ -310,15 +314,22 @@ app.get('/api/campo/ref', authCampo, async (req, res) => {
       return {
         id: b.id, brinco: b.brinco || '', nome: b.nome || '', categoria: b.categoria || '',
         loteId: b.loteId || null,
+        turmaId: turmaDe[b.id] && emUso.has(turmaDe[b.id].turmaId) ? turmaDe[b.id].turmaId : null,
         pesoAtual: u ? u.pesoKg : (b.pesoEntrada || 0),
         dataPeso: u ? u.data : (b.dataEntrada || null),
         pesadoEm: u ? u.data : null, // só pesagem de verdade (não conta o peso de entrada)
       };
     });
+    const ultimoPasto = f => movs.filter(f).reduce((u, m) => (!u || m.data >= u.data ? m : u), null)?.pastoId || null;
     const lotes = (st.lotes || []).map(l => ({
       id: l.id, nome: l.nome, cabecas: ativos.filter(b => b.loteId === l.id).length,
-      pastoId: movs.filter(m => m.loteId === l.id).reduce((u, m) => (!u || m.data >= u.data ? m : u), null)?.pastoId || null,
+      semTurma: bovinos.filter(b => b.loteId === l.id && !b.turmaId).length,
+      pastoId: ultimoPasto(m => !m.turmaId && m.loteId === l.id),
     }));
+    const listaTurmas = turmas.map(t => ({
+      id: t.id, nome: t.nome, cor: t.cor, kgMin: t.kgMin == null ? null : t.kgMin,
+      cabecas: bovinos.filter(b => b.turmaId === t.id).length, pastoId: ultimoPasto(m => m.turmaId === t.id),
+    })).sort((a, b) => (a.kgMin == null) - (b.kgMin == null) || (a.kgMin || 0) - (b.kgMin || 0));
     const pastos = (st.pastos || []).map(p => ({ id: p.id, nome: p.nome, ha: p.ha }));
 
     // Estoque por tipo de ração (kg) e consumo médio dos últimos 7 dias
@@ -342,7 +353,8 @@ app.get('/api/campo/ref', authCampo, async (req, res) => {
     res.json({
       fazenda: (st.config && st.config.nomeFazenda) || 'Fazenda',
       role: req.role,
-      bovinos, lotes, pastos,
+      bovinos, lotes, pastos, turmas: listaTurmas,
+      turmaNaPesagem: !(st.config && st.config.turmaNaPesagem === false),
       estoque: Object.values(estoque),
       kgPorSaco: (st.config && st.config.kgPorSaco) || 40,
       rendimento: (st.config && st.config.rendimentoCarcaca) || 0.5,

@@ -145,3 +145,11 @@ textarea.entrada { min-height: 70px; resize: vertical; font-size: 16px; }
 
 .rodape { text-align: center; margin: 28px 0 10px; }
 .link { background: none; border: 0; color: #78716c; font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer; padding: 8px; }
+
+/* Turmas */
+.painel-turmas { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.turma-mini { font-size: 14px; color: #fff; padding: 5px 9px; border-radius: 8px; box-shadow: 0 0 0 1px rgba(255,255,255,.35); }
+.turma-caixa { display: flex; flex-direction: column; justify-content: center; min-height: 78px; margin-bottom: 14px; padding: 10px 14px; border-radius: 14px; text-align: center; background: #e7e5e4; color: #57534e; font-size: 15px; }
+.turma-caixa[hidden] { display: none; }
+.turma-caixa.cheia { color: #fff; }
+.turma-caixa b { font-size: 30px; line-height: 1.15; text-transform: uppercase; }

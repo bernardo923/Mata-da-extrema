@@ -17,6 +17,7 @@ const DB = {
     financiamentos: [],
     pastos: [],
     movimentacoes: [],
+    turmas: [],
     config: {
       kgPorSaco: 40,
       nomeFazenda: 'Mata da Extrema',
@@ -100,7 +101,7 @@ const DB = {
         config: { ...this.state.config, ...(j.data.config || {}) },
       };
     }
-    ['racaoEntradas', 'racaoConsumos', 'contasPagar', 'financiamentos', 'pastos', 'movimentacoes'].forEach(k => {
+    ['racaoEntradas', 'racaoConsumos', 'contasPagar', 'financiamentos', 'pastos', 'movimentacoes', 'turmas'].forEach(k => {
       if (!Array.isArray(this.state[k])) this.state[k] = [];
     });
     this._lastSyncStatus = 'ok';
@@ -159,6 +160,9 @@ const DB = {
       const base = { id: l.id, origem: 'campo', lancadoEm: l.criado_em };
       if (l.tipo === 'pesagem' && !existe(st.pesagens, l.id)) {
         st.pesagens.push({ ...base, bovinoId: p.bovinoId, data: p.data, pesoKg: p.pesoKg, observacoes: p.observacoes || '' });
+        // turma mostrada na pesagem: vale a partir desse dia
+        const b = p.turmaId && st.bovinos.find(x => x.id === p.bovinoId), t = b && Turmas.get(p.turmaId);
+        if (t && !t.arquivada) Turmas.aplicar(b, t.id, p.data);
         n++;
       } else if (l.tipo === 'consumo' && !existe(st.racaoConsumos, l.id)) {
         st.racaoConsumos.push({ ...base, data: p.data, loteId: p.loteId || null, tipo: p.tipoRacao, kg: p.kg, observacoes: p.observacoes || '' });
@@ -167,7 +171,7 @@ const DB = {
         st.racaoEntradas.push({ ...base, data: p.data, tipo: p.tipoRacao, kg: p.kg, fornecedor: p.fornecedor || '', observacoes: p.observacoes || '' });
         n++;
       } else if (l.tipo === 'mudancaPasto' && !existe(st.movimentacoes, l.id)) {
-        st.movimentacoes.push({ ...base, loteId: p.loteId, pastoId: p.pastoId, data: p.data, observacoes: p.observacoes || '' });
+        st.movimentacoes.push({ ...base, loteId: p.loteId || null, turmaId: p.turmaId || null, pastoId: p.pastoId, data: p.data, observacoes: p.observacoes || '' });
         n++;
       } else if (l.tipo === 'conta' && !existe(st.contasPagar, l.id)) {
         st.contasPagar.push({
@@ -269,7 +273,7 @@ const DB = {
   reset() {
     this.state = {
       bovinos: [], lotes: [], pesagens: [], despesas: [], investimentos: [], vendas: [],
-      racaoEntradas: [], racaoConsumos: [], contasPagar: [], financiamentos: [], pastos: [], movimentacoes: [],
+      racaoEntradas: [], racaoConsumos: [], contasPagar: [], financiamentos: [], pastos: [], movimentacoes: [], turmas: [],
       config: { nomeFazenda: 'Mata da Extrema', rendimentoCarcaca: 0.5, areaTotalHa: 0, areaPastoHa: 0, pesoUA: 450, kgPorSaco: 40 },
     };
     this.save();

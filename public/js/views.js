@@ -462,6 +462,7 @@ Views.bovinoDetail = function (id) {
           <span class="badge">${b.sexo === 'F' ? 'Fêmea' : 'Macho'}</span>
           <span class="badge badge-${b.status === 'ativo' ? 'green' : 'stone'}">${U.esc(b.status)}</span>
           ${lote ? `<span class="badge badge-blue">${U.esc(lote.nome)}</span>` : ''}
+          ${Turmas.atual(b) ? Turmas.etiqueta(Turmas.atual(b)) : ''}
         </div>
       </div>
       <div class="flex gap-2">

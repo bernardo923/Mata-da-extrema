@@ -162,11 +162,11 @@ const Pastos = {
 
     const sit = Manejo.situacaoPastos(s), v = (x, sinal) => x == null ? '—' : (sinal && x > 0 ? '+' : '') + U.num(x, 2);
     document.getElementById('pastos-lista').innerHTML = sit.length ? `<div class="overflow-x-auto"><table class="table"><thead><tr>
-        <th>Pasto</th><th class="text-right">Área</th><th>Lote agora</th><th class="text-right">Lotação</th><th class="text-right">Vigor</th><th class="text-right">No mês</th><th class="text-right">Contra a época</th><th>Sugestão</th><th></th></tr></thead><tbody>
+        <th>Pasto</th><th class="text-right">Área</th><th>Gado agora</th><th class="text-right">Lotação</th><th class="text-right">Vigor</th><th class="text-right">No mês</th><th class="text-right">Contra a época</th><th>Sugestão</th><th></th></tr></thead><tbody>
       ${sit.map(r => `<tr class="clickable" onclick="Pastos.selecionar('${r.pasto.id}')" ${this.sel === r.pasto.id ? 'style="background:#fefce8"' : ''}>
         <td><div class="font-semibold">${U.esc(r.pasto.nome)}</div><div class="text-xs text-stone-500">${U.esc(r.pasto.capim || '')}</div></td>
         <td class="text-right">${U.num(r.pasto.ha, 1)} ha${r.mataHa >= 0.5 ? `<div class="text-xs text-stone-500">${U.num(r.capimHa, 1)} de capim</div>` : ''}</td>
-        <td>${r.lotes.map(x => `${U.esc(x.lote.nome)}<div class="text-xs text-stone-500">${x.dias} dia(s)</div>`).join('') || `<span class="text-stone-500">${r.descanso == null ? 'vazio' : 'vazio há ' + r.descanso + ' dias'}</span>`}</td>
+        <td>${r.lotes.map(x => `${U.esc(x.nome)}<div class="text-xs text-stone-500">${x.cab} cab. · ${x.dias} dia(s)</div>`).join('') || `<span class="text-stone-500">${r.descanso == null ? 'vazio' : 'vazio há ' + r.descanso + ' dias'}</span>`}</td>
         <td class="text-right">${r.uaHa == null ? '—' : U.num(r.uaHa, 1) + ' UA/ha'}</td>
         <td class="text-right font-semibold">${v(r.vigor)}</td>
         <td class="text-right">${v(r.tendencia, 1)}</td>
@@ -218,7 +218,7 @@ const Pastos = {
     U.closeModal();
     const p = id ? DB.pastos.get(id) : null;
     if (this.desenho) this.desenho.g.remove();
-    this.desenho = { id: id || null, pts: p ? p.poligono.map(x => [...x]) : [], g: L.layerGroup().addTo(this.mapa) };
+    this.desenho = { id: id || null, ajuste: !!(p && p.poligono.length), pts: p ? p.poligono.map(x => [...x]) : [], g: L.layerGroup().addTo(this.mapa) };
     if (this.camadas.vigor) this.mapa.removeLayer(this.camadas.vigor); // a cerca aparece melhor sem as cores
     document.getElementById('mapa').style.cursor = 'crosshair';
     document.getElementById('mapa').scrollIntoView({ block: 'center' });
@@ -235,7 +235,7 @@ const Pastos = {
     return [Math.round(r[0] * 1e6) / 1e6, Math.round(r[1] * 1e6) / 1e6];
   },
   clique(e) {
-    if (!this.desenho || this.desenho.id) return; // pasto existente: arrasta os cantos
+    if (!this.desenho || this.desenho.ajuste) return; // pasto existente: arrasta os cantos
     this.desenho.pts.push(this.grudar(e.latlng)); this.redesenhar();
   },
   redesenhar() {
@@ -248,15 +248,15 @@ const Pastos = {
       k.on('drag', ev => { d.pts[i] = [ev.latlng.lat, ev.latlng.lng]; forma.setLatLngs(d.pts); });
       k.on('dragend', () => { d.pts[i] = this.grudar(k.getLatLng()); this.redesenhar(); });
       k.on('contextmenu', () => { if (d.pts.length > 3) { d.pts.splice(i, 1); this.redesenhar(); } });
-      if (d.id) { // ponto no meio do lado: arrastar cria um canto novo
+      if (d.ajuste) { // ponto no meio do lado: arrastar cria um canto novo
         const q = d.pts[(i + 1) % d.pts.length];
         const meio = L.marker([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], { draggable: true, icon: L.divIcon({ className: 'canto meio', iconSize: [10, 10] }) }).addTo(d.g);
         meio.on('dragend', () => { d.pts.splice(i + 1, 0, this.grudar(meio.getLatLng())); this.redesenhar(); });
       }
     });
     b.classList.remove('hidden');
-    b.innerHTML = `<div class="text-sm flex-1">${d.id ? 'Arraste os cantos para ajustar a cerca. O ponto menor cria um canto novo.' : 'Clique em cada canto da cerca.'} <strong>${U.num(this.area(d.pts), 1)} ha</strong></div>
-      ${d.id ? '' : `<button class="btn btn-secondary btn-sm" ${d.pts.length ? '' : 'disabled'} onclick="Pastos.desfazer()">Desfazer ponto</button>`}
+    b.innerHTML = `<div class="text-sm flex-1">${d.ajuste ? 'Arraste os cantos para ajustar a cerca. O ponto menor cria um canto novo.' : 'Clique em cada canto da cerca.'} <strong>${U.num(this.area(d.pts), 1)} ha</strong></div>
+      ${d.ajuste ? '' : `<button class="btn btn-secondary btn-sm" ${d.pts.length ? '' : 'disabled'} onclick="Pastos.desfazer()">Desfazer ponto</button>`}
       <button class="btn btn-secondary btn-sm" onclick="Pastos.cancelar()">Cancelar</button>
       <button class="btn btn-primary btn-sm" ${d.pts.length >= 3 ? '' : 'disabled'} onclick="Pastos.concluir()">Concluir</button>`;
   },
@@ -287,7 +287,7 @@ Views.pastos = function () {
     <div id="fogo"></div>
     <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
       <div id="sat-barra" class="flex flex-wrap items-center gap-3"><span class="text-xs text-stone-500">Abrindo o satélite…</span></div>
-      <div class="flex gap-2"><button class="btn btn-secondary" onclick="Pastos.iniciarDesenho()">Desenhar pasto</button><button class="btn btn-primary" onclick="Views.movForm()">Mudar lote de pasto</button></div>
+      <div class="flex gap-2"><button class="btn btn-secondary" onclick="Pastos.iniciarDesenho()">Desenhar pasto</button><button class="btn btn-primary" onclick="Views.movForm()">Mudar gado de pasto</button></div>
     </div>
     <div id="desenho-barra" class="hidden card mb-3 flex flex-wrap items-center gap-2" style="padding:.6rem 1rem;background:#fefce8;border-color:#fde047"></div>
     <div id="mapa" class="card p-0 mb-4" style="height:min(560px,70vh);padding:0;position:relative;z-index:0;overflow:hidden"></div>
@@ -300,13 +300,13 @@ Views.pastos = function () {
           <td class="text-right">${g.animais}</td><td class="text-right">${U.num(g.cabDias / g.animais, 0)}</td><td class="text-right">${U.num(g.gmd, 2)} kg</td><td class="text-right">${U.num(g.arrobas, 1)}</td>
           <td class="text-right">${g.arrobaHa == null ? '—' : U.num(g.arrobaHa, 1)}</td><td class="text-right">${g.custoArroba == null ? '—' : U.money(g.custoArroba)}</td>
           <td>${g.pastoId === 'sem' ? '—' : g.certeza >= 0.8 ? '<span class="badge badge-green">medido</span>' : '<span class="badge badge-amber">rateado</span>'}</td></tr>`).join('')}</tbody></table></div>
-        <p class="text-xs text-stone-500 mt-3">"Medido": o lote ficou no mesmo pasto entre duas pesagens. "Rateado": passou por mais de um, e o ganho foi dividido pelos dias e pela época. O custo usa ${U.money(custo.valor)} por cabeça por dia, a média da fazenda nos últimos 12 meses, sem a compra do gado nem juros.</p>`
-      : `<p class="text-sm text-stone-600">Aparece quando houver duas pesagens do mesmo animal, com pelo menos 15 dias entre elas, e o pasto do lote registrado nesse período. Registre hoje onde cada lote está em "Mudar lote de pasto".</p>`}
+        <p class="text-xs text-stone-500 mt-3">"Medido": o gado ficou no mesmo pasto entre duas pesagens. "Rateado": passou por mais de um, e o ganho foi dividido pelos dias e pela época. O custo usa ${U.money(custo.valor)} por cabeça por dia, a média da fazenda nos últimos 12 meses, sem a compra do gado nem juros.</p>`
+      : `<p class="text-sm text-stone-600">Aparece quando houver duas pesagens do mesmo animal, com pelo menos 15 dias entre elas, e o pasto registrado nesse período. Registre hoje onde cada lote ou turma está em "Mudar gado de pasto".</p>`}
     </div>
 
     <div class="card"><div class="card-title">Mudanças de pasto</div>
-      ${ocup.length ? `<div class="overflow-x-auto"><table class="table"><thead><tr><th>Lote</th><th>Pasto</th><th>Entrou</th><th>Saiu</th><th class="text-right">Dias</th></tr></thead><tbody>
-        ${ocup.slice(0, 40).map(o => `<tr><td>${U.esc((DB.lotes.get(o.loteId) || {}).nome || '?')}</td><td>${U.esc((DB.pastos.get(o.pastoId) || {}).nome || '?')}</td><td>${U.formatDate(o.de)}</td><td>${o.ate ? U.formatDate(o.ate) : 'está lá'}</td><td class="text-right">${U.daysBetween(o.de, o.ate || U.todayISO())}</td></tr>`).join('')}</tbody></table></div>
+      ${ocup.length ? `<div class="overflow-x-auto"><table class="table"><thead><tr><th>Lote ou turma</th><th>Pasto</th><th>Entrou</th><th>Saiu</th><th class="text-right">Dias</th></tr></thead><tbody>
+        ${ocup.slice(0, 40).map(o => `<tr><td>${U.esc(Manejo.nomeDe(o))}</td><td>${U.esc((DB.pastos.get(o.pastoId) || {}).nome || '?')}</td><td>${U.formatDate(o.de)}</td><td>${o.ate ? U.formatDate(o.ate) : 'está lá'}</td><td class="text-right">${U.daysBetween(o.de, o.ate || U.todayISO())}</td></tr>`).join('')}</tbody></table></div>
         <button class="btn btn-icon mt-3" onclick="Views.movCorrigir()">Corrigir um lançamento</button>` : '<p class="text-sm text-stone-500">Nenhuma mudança registrada.</p>'}
     </div>`;
 };
@@ -319,7 +319,7 @@ Views.pastoForm = function (id, novo) {
       <div><label class="field-label">Capim</label><input class="input" name="capim" value="${U.esc(p.capim)}" placeholder="Ex.: Braquiarão, Mombaça" /></div>
       <div><label class="field-label">Área em hectares</label><input class="input" name="ha" type="number" step="0.1" min="0" value="${p.ha}" /><div class="text-xs text-stone-500 mt-1">Medida pelo desenho. Mude só se tiver a medida certa.</div></div>
       <div><label class="field-label">Observações</label><textarea class="textarea" name="observacoes">${U.esc(p.observacoes || '')}</textarea></div>
-      <div class="flex justify-between gap-2">${id ? `<div class="flex gap-2"><button type="button" class="btn btn-secondary" onclick="Pastos.iniciarDesenho('${id}')">Ajustar cerca</button><button type="button" class="btn btn-danger" onclick="Views.pastoDelete('${id}')">Excluir</button></div>` : '<span></span>'}
+      <div class="flex justify-between gap-2">${id ? `<div class="flex gap-2"><button type="button" class="btn btn-secondary" onclick="Pastos.iniciarDesenho('${id}')">${p.poligono.length ? 'Ajustar' : 'Desenhar'} cerca</button><button type="button" class="btn btn-danger" onclick="Views.pastoDelete('${id}')">Excluir</button></div>` : '<span></span>'}
       <button class="btn btn-primary">Salvar</button></div>
     </form>`, el => {
     el.querySelector('#fp').addEventListener('submit', async e => {
@@ -337,26 +337,43 @@ Views.pastoForm = function (id, novo) {
 };
 Views.pastoDelete = function (id) {
   const p = DB.pastos.get(id), n = DB.movs.list().filter(m => m.pastoId === id).length;
-  if (!U.confirm(`Excluir o pasto ${p.nome}?${n ? ` As ${n} mudança(s) de lote para ele também serão apagadas.` : ''}`)) return;
+  if (!U.confirm(`Excluir o pasto ${p.nome}?${n ? ` As ${n} mudança(s) de gado para ele também serão apagadas.` : ''}`)) return;
   DB.pastos.remove(id); U.closeModal(); Pastos.sel = 'fazenda'; App.render();
 };
 
-Views.movForm = function () {
-  const pastos = DB.pastos.list(), lotes = DB.lotes.list();
-  if (!pastos.length) { U.modal('Mudar lote de pasto', '<p class="text-sm">Desenhe primeiro os pastos no mapa.</p>'); return; }
-  U.modal('Mudar lote de pasto', `<form id="fm" class="space-y-3">
-      <div><label class="field-label">Lote *</label><select class="select" name="loteId" required>${lotes.map(l => { const a = Manejo.pastoDoLote(l.id); return `<option value="${l.id}">${U.esc(l.nome)}${a ? ' (está em ' + U.esc(a.nome) + ')' : ''}</option>`; }).join('')}</select></div>
-      <div><label class="field-label">Entrou no pasto *</label><select class="select" name="pastoId" required>${pastos.map(p => `<option value="${p.id}">${U.esc(p.nome)}</option>`).join('')}</select></div>
-      <div><label class="field-label">Dia da entrada *</label><input class="input" type="date" name="data" value="${U.todayISO()}" max="${U.todayISO()}" required /></div>
+Views.movForm = function (chave) {
+  const pastos = DB.pastos.list(), turmas = Turmas.list();
+  // com turmas, o lote só vale para quem ainda não está em nenhuma
+  const lotes = DB.lotes.list().map(l => { const bs = DB.bovinos.porLote(l.id), n = bs.filter(b => !Turmas.atual(b)).length; return { l, n, parte: n < bs.length }; }).filter(x => x.n);
+  if (!turmas.length && !lotes.length) { U.toast('Nenhum animal ativo', 'error'); return; }
+  const op = (k, nome) => { const a = Manejo.pastoDe(k); return `<option value="${k}" ${k === chave ? 'selected' : ''}>${nome}${a ? ' — está em ' + U.esc(a.nome) : ''}</option>`; };
+  U.modal('Mudar gado de pasto', `<form id="fm" class="space-y-3">
+      <div><label class="field-label" for="fm-quem">Quem mudou *</label><select id="fm-quem" class="select" name="chave" required>
+        ${turmas.length ? `<optgroup label="Turmas">${turmas.map(t => op('t:' + t.id, `${U.esc(t.nome)} (${Turmas.animais(t.id).length} cabeças)`)).join('')}</optgroup>` : ''}
+        ${lotes.length ? `<optgroup label="Lotes">${lotes.map(x => op('l:' + x.l.id, `${U.esc(x.l.nome)}${x.parte ? ', só os sem turma' : ''} (${x.n} cabeças)`)).join('')}</optgroup>` : ''}</select></div>
+      <div><label class="field-label" for="fm-pasto">Entrou no pasto *</label><select id="fm-pasto" class="select" name="pastoId">${pastos.map(p => `<option value="${p.id}">${U.esc(p.nome)}</option>`).join('')}<option value="novo">+ Pasto novo…</option></select></div>
+      <div id="fm-novo" class="${pastos.length ? 'hidden' : ''}"><label class="field-label" for="fm-nome">Nome do pasto novo *</label><input id="fm-nome" class="input" name="nome" placeholder="Ex.: Pasto do curral" /><div class="text-xs text-stone-500 mt-1">A cerca pode ser desenhada depois, na aba Pastos.</div></div>
+      <div><label class="field-label" for="fm-data">Dia da entrada *</label><input id="fm-data" class="input" type="date" name="data" value="${U.todayISO()}" max="${U.todayISO()}" required /></div>
       <div class="flex justify-end"><button class="btn btn-primary">Salvar</button></div></form>`, el => {
+    const sel = el.querySelector('#fm-pasto');
+    sel.addEventListener('change', () => el.querySelector('#fm-novo').classList.toggle('hidden', sel.value !== 'novo'));
     el.querySelector('#fm').addEventListener('submit', e => {
-      e.preventDefault(); DB.movs.add(Object.fromEntries(new FormData(e.target))); U.closeModal(); U.toast('Mudança registrada', 'success'); App.render();
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target)), nome = f.nome.trim(), id = f.chave.slice(2);
+      let pastoId = f.pastoId;
+      if (pastoId === 'novo') {
+        if (!nome) { U.toast('Escreva o nome do pasto', 'error'); return; }
+        const igual = pastos.find(p => p.nome.trim().toLowerCase() === nome.toLowerCase());
+        pastoId = (igual || DB.pastos.add({ nome })).id;
+      }
+      DB.movs.add({ loteId: f.chave[0] === 'l' ? id : null, turmaId: f.chave[0] === 't' ? id : null, pastoId, data: f.data });
+      U.closeModal(); U.toast('Mudança registrada', 'success'); App.render();
     });
   });
 };
 Views.movCorrigir = function () {
   const l = [...DB.movs.list()].sort((a, b) => b.data.localeCompare(a.data));
-  U.modal('Lançamentos de mudança', `<table class="table"><tbody>${l.map(m => `<tr><td>${U.formatDate(m.data)}</td><td>${U.esc((DB.lotes.get(m.loteId) || {}).nome || '?')} → ${U.esc((DB.pastos.get(m.pastoId) || {}).nome || '?')}</td><td>${m.origem === 'campo' ? '<span class="badge">campo</span>' : ''}</td>
+  U.modal('Lançamentos de mudança', `<table class="table"><tbody>${l.map(m => `<tr><td>${U.formatDate(m.data)}</td><td>${U.esc(Manejo.nomeDe(m))} → ${U.esc((DB.pastos.get(m.pastoId) || {}).nome || '?')}</td><td>${m.origem === 'campo' ? '<span class="badge">campo</span>' : ''}</td>
     <td class="text-right"><button class="btn btn-icon" onclick="if (U.confirm('Apagar este lançamento?')) { DB.movs.remove('${U.esc(m.id)}'); U.closeModal(); App.render(); }">Apagar</button></td></tr>`).join('')}</tbody></table>`);
 };
 

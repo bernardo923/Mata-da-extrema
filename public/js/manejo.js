@@ -23,7 +23,7 @@ Object.assign(DB, {
   movs: {
     list() { return DB.state.movimentacoes; },
     add(m) {
-      const novo = { id: U.uid(), data: U.todayISO(), loteId: null, pastoId: null, observacoes: '', ...m };
+      const novo = { id: U.uid(), data: U.todayISO(), loteId: null, turmaId: null, pastoId: null, observacoes: '', ...m };
       DB.state.movimentacoes.push(novo); DB.save(); return novo;
     },
     remove(id) { DB.state.movimentacoes = DB.state.movimentacoes.filter(m => m.id !== id); DB.save(); },
@@ -52,25 +52,31 @@ const Manejo = {
   },
 
   // ---------- Ocupação ----------
-  // Períodos de cada lote em cada pasto. `ate` é o dia da saída (exclusive); null = está lá hoje.
+  // Períodos de cada lote ou turma em cada pasto. `chave` = l:lote ou t:turma. `ate` é o dia da saída (exclusive); null = está lá hoje.
   ocupacoes() {
-    const porLote = U.groupBy(DB.movs.list().filter(m => m.data), 'loteId');
+    const grupos = U.groupBy(DB.movs.list().filter(m => m.data), m => m.turmaId ? 't:' + m.turmaId : 'l:' + m.loteId);
     const out = [];
-    Object.entries(porLote).forEach(([loteId, ms]) => {
+    Object.entries(grupos).forEach(([chave, ms]) => {
       // duas mudanças no mesmo dia: vale a última lançada
       const dias = {};
       ms.forEach(m => { dias[m.data] = m; });
       const ord = Object.values(dias).sort((a, b) => a.data.localeCompare(b.data));
       ord.forEach((m, i) => {
         const ant = out[out.length - 1];
-        if (ant && ant.loteId === loteId && ant.pastoId === m.pastoId) return; // já estava nele
-        if (ant && ant.loteId === loteId) ant.ate = m.data;
-        out.push({ loteId, pastoId: m.pastoId, de: m.data, ate: null });
+        if (ant && ant.chave === chave && ant.pastoId === m.pastoId) return; // já estava nele
+        if (ant && ant.chave === chave) ant.ate = m.data;
+        out.push({ chave, loteId: m.turmaId ? null : m.loteId, turmaId: m.turmaId || null, pastoId: m.pastoId, de: m.data, ate: null });
       });
     });
     return out;
   },
-  pastoDoLote(loteId) { const o = Manejo.ocupacoes().find(x => x.loteId === loteId && !x.ate); return o ? DB.pastos.get(o.pastoId) : null; },
+  nomeDe(o) { return ((o.turmaId ? Turmas.get(o.turmaId) : DB.lotes.get(o.loteId)) || {}).nome || '?'; },
+  pastoDe(chave) { const o = Manejo.ocupacoes().find(x => x.chave === chave && !x.ate); return o ? DB.pastos.get(o.pastoId) : null; },
+  // Onde o animal estava no dia: vale o pasto da turma; sem turma, ou turma ainda sem pasto, o do lote
+  ocupDoAnimal(b, dia, porChave) {
+    const achar = k => (porChave[k] || []).find(x => x.de <= dia && (!x.ate || dia < x.ate)), t = Turmas.naData(b, dia);
+    return (t && achar('t:' + t)) || achar('l:' + b.loteId) || null;
+  },
 
   // ---------- Custo por cabeça por dia ----------
   // Despesas dos últimos 12 meses ÷ dias de cada animal na fazenda no mesmo período
@@ -109,17 +115,17 @@ const Manejo = {
   // ---------- Ganho por pasto ----------
   // Divide o ganho entre duas pesagens pelos pastos onde o lote ficou, proporcional aos dias e à época.
   ganhoPorPasto() {
-    const cfg = Manejo.config(), ocup = U.groupBy(Manejo.ocupacoes(), 'loteId');
+    const cfg = Manejo.config(), ocup = U.groupBy(Manejo.ocupacoes(), 'chave');
     const porAnimal = U.groupBy(DB.state.pesagens, 'bovinoId');
     const memo = {}, res = {};
     const zerar = () => ({ cabDias: 0, ganho: 0, puros: 0, animais: new Set() });
     // quanto do intervalo (peso da época) e quantos dias caem em cada pasto
-    const partilha = (loteId, de, ate) => {
-      const k = loteId + de + ate;
+    const partilha = (b, de, ate) => {
+      const k = b.loteId + de + ate + JSON.stringify(b.turmas || []);
       if (memo[k]) return memo[k];
       const p = {}; let total = 0;
       for (let d = de; d < ate; d = Manejo.mais(d, 1)) {
-        const o = (ocup[loteId] || []).find(x => x.de <= d && (!x.ate || d < x.ate));
+        const o = Manejo.ocupDoAnimal(b, d, ocup);
         const id = o ? o.pastoId : 'sem', g = Math.max(0.01, Manejo.esperado(d, cfg));
         p[id] = p[id] || { dias: 0, g: 0 };
         p[id].dias++; p[id].g += g; total += g;
@@ -131,7 +137,7 @@ const Manejo = {
       for (let i = 1; i < pts.length; i++) {
         const a = pts[i - 1], z = pts[i];
         if (U.daysBetween(a.data, z.data) < 15) continue; // intervalo curto: a variação da barriga pesa mais que o ganho
-        const { p, total } = partilha(b.loteId, a.data, z.data), ids = Object.keys(p);
+        const { p, total } = partilha(b, a.data, z.data), ids = Object.keys(p);
         ids.forEach(id => {
           const r = (res[id] = res[id] || zerar());
           r.cabDias += p[id].dias; r.ganho += (z.kg - a.kg) * p[id].g / total; r.animais.add(b.id);
@@ -234,6 +240,9 @@ const Manejo = {
     const hoje = U.todayISO(), ocup = Manejo.ocupacoes(), datas = (serie.imagens || []).map(i => i.data), faz = serie.fazenda || [];
     const media = v => v.length ? v.reduce((s, x) => s + x, 0) / v.length : null;
     const diaAno = iso => Math.floor((Date.parse(iso) - Date.parse(iso.slice(0, 4) + '-01-01')) / DIA);
+    // cada animal conta uma vez, no pasto onde está de verdade
+    const porChave = U.groupBy(ocup, 'chave'), onde = DB.bovinos.ativos().map(b => ({ b, o: Manejo.ocupDoAnimal(b, hoje, porChave) }));
+    const chegou = x => { const h = (x.b.turmas || []).filter(t => t.data <= hoje).map(t => t.data).sort().pop() || ''; return x.o.turmaId && h > x.o.de ? h : x.o.de; };
     return DB.pastos.list().map(p => {
       const s = (serie.pastos || {})[p.id] || [];
       const val = datas.map((data, i) => ({ data, v: s[i], f: faz[i] })).filter(x => x.v != null);
@@ -256,10 +265,13 @@ const Manejo = {
         r.longoPrazo = rec.length >= 8 && velho.length >= 8 ? media(rec) - media(velho) : null;
       }
       const aqui = ocup.filter(o => o.pastoId === p.id), agora = aqui.filter(o => !o.ate && o.de <= hoje);
-      r.lotes = agora.map(o => ({ lote: DB.lotes.get(o.loteId), dias: U.daysBetween(o.de, hoje) })).filter(x => x.lote);
-      const kg = U.sum(r.lotes, x => U.sum(DB.bovinos.porLote(x.lote.id), b => DB.pesagens.pesoAtual(b.id)));
+      const gado = onde.filter(x => x.o && x.o.pastoId === p.id);
+      r.lotes = agora.map(o => ({ nome: Manejo.nomeDe(o), cab: gado.filter(x => x.o === o).length, dias: U.daysBetween(o.de, hoje) })).filter(x => x.cab);
+      const kg = U.sum(gado, x => DB.pesagens.pesoAtual(x.b.id));
       r.uaHa = r.capimHa > 0 && r.lotes.length ? kg / (DB.state.config.pesoUA || 450) / r.capimHa : null;
-      const saidas = aqui.filter(o => o.ate).map(o => o.ate).sort();
+      // lote que ficou vazio aqui porque os animais foram para turmas: a saída é o dia em que o último chegou ao outro pasto
+      const foram = agora.map(o => onde.filter(x => x.o && x.o !== o && (o.loteId ? x.b.loteId === o.loteId : (x.b.turmas || []).some(t => t.turmaId === o.turmaId))).map(chegou).sort().pop());
+      const saidas = [...aqui.filter(o => o.ate).map(o => o.ate), ...foram.filter(Boolean)].sort();
       r.descanso = !r.lotes.length && saidas.length ? U.daysBetween(saidas[saidas.length - 1], hoje) : null;
       r.sugestao = Manejo.sugerir(r, hoje);
       return r;
@@ -268,6 +280,7 @@ const Manejo = {
 
   // Regras simples e à vista. Comparar com a média da fazenda tira o efeito da chuva e da seca.
   sugerir(r, hoje) {
+    if ((r.pasto.poligono || []).length < 3) return { t: 'Falta a cerca', cls: 'badge-stone', porque: 'Desenhe a cerca para o satélite acompanhar este pasto' };
     if (!r.ult) return { t: 'Sem imagem', cls: 'badge-stone', porque: 'Ainda não há imagem limpa deste pasto' };
     if (U.daysBetween(r.ult.data, hoje) > 45) return { t: 'Sem imagem recente', cls: 'badge-stone', porque: 'Última imagem limpa em ' + U.formatDate(r.ult.data) };
     const min = Manejo.ehAguas(hoje) ? 30 : 60;

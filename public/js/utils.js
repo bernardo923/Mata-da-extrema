@@ -1,6 +1,6 @@
 // ===== Utilities =====
 const ARROBA_KG = 15; // 1 @ = 15 kg de carcaça
-const RENDIMENTO_PADRAO = 0.52; // rendimento de carcaça padrão (peso vivo -> carcaça)
+const RENDIMENTO_PADRAO = 0.5; // rendimento de carcaça padrão (peso vivo -> carcaça)
 
 const U = {
   uid() {
@@ -65,11 +65,15 @@ const U = {
   // Em pecuária BR: @ é medida em carcaça (1@ = 15 kg de carcaça)
   // Para boi vivo: @ vivo = peso_vivo / 30 (aproximado, considerando 50% rendimento)
   // Para precisão: @ carcaça = peso_vivo * rendimento / 15
-  kgToArroba(kg, rendimento = RENDIMENTO_PADRAO) {
+  // Sem rendimento informado, vale o que está em Configurações da fazenda
+  rendimento() {
+    return (typeof DB !== 'undefined' && DB.state && DB.state.config && +DB.state.config.rendimentoCarcaca) || RENDIMENTO_PADRAO;
+  },
+  kgToArroba(kg, rendimento = U.rendimento()) {
     return (kg * rendimento) / ARROBA_KG;
   },
 
-  arrobaToKgVivo(arrobas, rendimento = RENDIMENTO_PADRAO) {
+  arrobaToKgVivo(arrobas, rendimento = U.rendimento()) {
     return (arrobas * ARROBA_KG) / rendimento;
   },
 

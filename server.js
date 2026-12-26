@@ -345,7 +345,7 @@ app.get('/api/campo/ref', authCampo, async (req, res) => {
       bovinos, lotes, pastos,
       estoque: Object.values(estoque),
       kgPorSaco: (st.config && st.config.kgPorSaco) || 40,
-      rendimento: (st.config && st.config.rendimentoCarcaca) || 0.52,
+      rendimento: (st.config && st.config.rendimentoCarcaca) || 0.5,
       recentes,
       ts: new Date().toISOString(),
     });

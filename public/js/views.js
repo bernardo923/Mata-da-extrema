@@ -1453,7 +1453,7 @@ Views.vendas = function () {
               <td>${U.esc(v.comprador)}${v.tipo === 'outra' ? ' <span class="text-[11px] bg-stone-100 text-stone-600 rounded px-1.5 py-0.5">outra receita</span>' : ''}</td>
               <td class="text-right">${v.tipo === 'outra' ? '—' : v.bovinoIds.length}</td>
               <td class="text-right">${U.num(v.pesoTotalKg, 0)}</td>
-              <td class="text-right">${U.num(U.kgToArroba(v.pesoTotalKg), 1)}</td>
+              <td class="text-right">${U.num(v.pesoTotalKg && v.precoArroba ? v.valorTotal / v.precoArroba : U.kgToArroba(v.pesoTotalKg), 1)}</td>
               <td class="text-right">${U.money(v.precoArroba)}</td>
               <td class="text-right text-money-pos">${U.money(v.valorTotal)}</td>
               <td><button class="btn btn-icon" onclick="Views.vendaDelete('${v.id}')">×</button></td>
@@ -1472,7 +1472,7 @@ Views.vendaForm = function () {
       <div><label class="field-label">Data *</label><input class="input" name="data" type="date" value="${U.todayISO()}" required /></div>
       <div><label class="field-label">Comprador / Frigorífico</label><input class="input" name="comprador" /></div>
       <div><label class="field-label">Preço @ (R$) *</label><input class="input" name="precoArroba" type="number" step="0.01" required id="venda-preco" /></div>
-      <div><label class="field-label">Rendimento de carcaça</label><input class="input" name="rendimento" type="number" step="0.01" value="0.52" id="venda-rend" /></div>
+      <div><label class="field-label">Rendimento de carcaça</label><input class="input" name="rendimento" type="number" step="0.01" value="${U.rendimento()}" id="venda-rend" /></div>
       <div class="col-span-2">
         <label class="field-label">Bovinos vendidos</label>
         <div class="border border-stone-200 rounded p-2 max-h-72 overflow-y-auto">
@@ -1503,7 +1503,7 @@ Views.vendaForm = function () {
     const update = () => {
       const checked = [...body.querySelectorAll('.venda-cb:checked')];
       const peso = checked.reduce((s, c) => s + parseFloat(c.dataset.peso || 0), 0);
-      const rend = parseFloat(body.querySelector('#venda-rend').value) || 0.52;
+      const rend = parseFloat(body.querySelector('#venda-rend').value) || U.rendimento();
       const arroba = (peso * rend) / 15;
       const preco = parseFloat(body.querySelector('#venda-preco').value) || 0;
       const total = arroba * preco;
@@ -1522,7 +1522,7 @@ Views.vendaForm = function () {
       if (checked.length === 0) { U.toast('Selecione ao menos um bovino', 'error'); return; }
       const bovinoIds = checked.map(c => c.dataset.bovino);
       const pesoTotalKg = checked.reduce((s, c) => s + parseFloat(c.dataset.peso || 0), 0);
-      const rend = parseFloat(fd.rendimento) || 0.52;
+      const rend = parseFloat(fd.rendimento) || U.rendimento();
       const precoArroba = parseFloat(fd.precoArroba) || 0;
       const arrobaTotal = (pesoTotalKg * rend) / 15;
       const valorTotal = arrobaTotal * precoArroba;
@@ -1625,7 +1625,7 @@ Views.rateio = function () {
 Views.simulador = function () {
   const lotes = DB.lotes.list();
   const ativos = DB.bovinos.ativos();
-  const rendimento = DB.state.config.rendimentoCarcaca || 0.52;
+  const rendimento = U.rendimento();
 
   return `
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -1670,7 +1670,7 @@ Views.simulador = function () {
         const run = () => {
           const escopo = document.getElementById('sim-escopo').value;
           const preco = parseFloat(document.getElementById('sim-preco').value) || 0;
-          const rend = parseFloat(document.getElementById('sim-rend').value) || 0.52;
+          const rend = parseFloat(document.getElementById('sim-rend').value) || U.rendimento();
           const dias = parseInt(document.getElementById('sim-dias').value) || 0;
           const gmdProj = parseFloat(document.getElementById('sim-gmd').value) || 0;
           const despDia = parseFloat(document.getElementById('sim-despesa-dia').value) || 0;
@@ -1768,7 +1768,7 @@ Views.config = function () {
           <div class="border-t border-stone-200 pt-3">
             <div class="text-xs uppercase tracking-wider text-stone-500 mb-2">Parâmetros zootécnicos</div>
           </div>
-          <div><label class="field-label">Rendimento de carcaça (0–1)</label><input class="input" name="rendimentoCarcaca" type="number" step="0.01" value="${c.rendimentoCarcaca || 0.52}" /></div>
+          <div><label class="field-label">Rendimento de carcaça (0–1)</label><input class="input" name="rendimentoCarcaca" type="number" step="0.01" value="${U.rendimento()}" /></div>
           <div><label class="field-label">Peso de 1 UA (kg de peso vivo)</label><input class="input" name="pesoUA" type="number" value="${c.pesoUA || 450}" /></div>
 
           <div class="flex justify-end pt-2 border-t border-stone-200">
@@ -1810,7 +1810,7 @@ Views.config = function () {
           nomeFazenda: fd.nomeFazenda,
           areaTotalHa: parseFloat(fd.areaTotalHa) || 0,
           areaPastoHa: parseFloat(fd.areaPastoHa) || 0,
-          rendimentoCarcaca: parseFloat(fd.rendimentoCarcaca) || 0.52,
+          rendimentoCarcaca: parseFloat(fd.rendimentoCarcaca) || U.rendimento(),
           pesoUA: parseFloat(fd.pesoUA) || 450,
         };
         DB.save();

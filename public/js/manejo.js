@@ -40,7 +40,7 @@ const Manejo = {
       ...(DB.state.config.abate || {}),
     };
   },
-  rendimento() { return DB.state.config.rendimentoCarcaca || RENDIMENTO_PADRAO; },
+  rendimento() { return U.rendimento(); },
   // águas: novembro a abril
   ehAguas(iso) { const m = +iso.slice(5, 7); return m >= 11 || m <= 4; },
   esperado(iso, cfg) { return Manejo.ehAguas(iso) ? cfg.gmdAguas : cfg.gmdSeca; },

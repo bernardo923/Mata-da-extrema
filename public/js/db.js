@@ -20,7 +20,7 @@ const DB = {
     config: {
       kgPorSaco: 40,
       nomeFazenda: 'Mata da Extrema',
-      rendimentoCarcaca: 0.52,
+      rendimentoCarcaca: 0.5,
       areaTotalHa: 0,
       areaPastoHa: 0,
       pesoUA: 450,
@@ -270,7 +270,7 @@ const DB = {
     this.state = {
       bovinos: [], lotes: [], pesagens: [], despesas: [], investimentos: [], vendas: [],
       racaoEntradas: [], racaoConsumos: [], contasPagar: [], financiamentos: [], pastos: [], movimentacoes: [],
-      config: { nomeFazenda: 'Mata da Extrema', rendimentoCarcaca: 0.52, areaTotalHa: 0, areaPastoHa: 0, pesoUA: 450, kgPorSaco: 40 },
+      config: { nomeFazenda: 'Mata da Extrema', rendimentoCarcaca: 0.5, areaTotalHa: 0, areaPastoHa: 0, pesoUA: 450, kgPorSaco: 40 },
     };
     this.save();
   },

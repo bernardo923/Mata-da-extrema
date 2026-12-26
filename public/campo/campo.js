@@ -209,7 +209,7 @@ const C = {
     const lista = (C.ref?.bovinos || []).filter(b => !loteId || b.loteId === loteId);
     const pesos = lista.filter(b => pesados[b.id] != null).map(b => +pesados[b.id] || 0);
     const n = pesos.length, kg = pesos.reduce((s, p) => s + p, 0);
-    const arroba = v => new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(v * (C.ref?.rendimento || 0.52) / 15) + ' @';
+    const arroba = v => new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(v * (C.ref?.rendimento || 0.5) / 15) + ' @';
     const nome = loteId ? 'Lote ' + (C.lote(loteId)?.nome || '') : 'Todos os lotes';
     el.innerHTML = `
       <div class="painel-topo"><span>${C.esc(nome)}</span><span><b>${n}</b> de ${lista.length} pesados hoje</span></div>
